@@ -6,12 +6,14 @@
 // Online play uses GBARecomp's whole-session netplay: every peer runs all linked consoles
 // and only input crosses the network (delay-sync or rollback). Up to four players.
 
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
 
+#include "hq2x_filter.h"
 #include "kamo_frontend.h"
 #include "kamo_game.h"
 #include "kamo_settings.h"
@@ -94,6 +96,26 @@ int main(int argc, char** argv) {
     options.netplay = netplay;
 
     if (menu && !netplay->enabled && !kamo::run_frontend(args, options, dir)) return 0;
+
+    // --hqx 2|3|4: the HQx image filter (Options > Display and sound passes it). The runtime does
+    // not know the flag, so KAMO takes it out. It only changes the picture this PC presents, after
+    // the consoles drew the frame.
+    std::string hqx;
+    for (std::string v; !(v = take_value(args, "--hqx")).empty();) hqx = v;  // the last one wins
+    if (!hqx.empty()) {
+        const unsigned factor = hqx == "2" ? 2 : hqx == "3" ? 3 : hqx == "4" ? 4 : 0;
+        // The first filtered frame loads gbarecomp-hqx.dll and builds its 64 MB colour table: do
+        // it now, not in the first frames of the game or of an online match.
+        std::uint8_t black[3 * 3 * 3] = {};
+        if (!factor)
+            std::fprintf(stderr, "KAMO: invalid --hqx value \"%s\" (expected 2, 3 or 4); using the normal picture\n",
+                         hqx.c_str());
+        else if (gbarecomp::Hq2xFilter().apply(black, 3, 3, factor))
+            gbarecomp::set_hqx_scale(factor);
+        else
+            std::fprintf(stderr, "KAMO: --hqx %s: the HQx filter is not available; using the normal picture\n",
+                         hqx.c_str());
+    }
 
 #if !defined(GBARECOMP_HAVE_BIOS_RECOMP)
     // No BIOS code is linked: always boot without a BIOS image, even if one is named.

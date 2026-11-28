@@ -57,8 +57,14 @@ else()
     set(GBARECOMP_GENERATED_BIOS_DIR "${CMAKE_BINARY_DIR}/no-bios" CACHE PATH "" FORCE)
 endif()
 set(GBARECOMP_NETPLAY ON CACHE BOOL "" FORCE)
+# The HQ2x/HQ3x/HQ4x image filters: GBARecomp's optional hqx library (LGPL-2.1-or-later), built
+# as the separate, replaceable gbarecomp-hqx.dll.
+set(GBARECOMP_ENABLE_HQ2X ON CACHE BOOL "" FORCE)
 set(GBARECOMP_RUNTIME_UI_ROOT "${KAMO_RECOMP_UI_DIR}" CACHE PATH "" FORCE)
 add_subdirectory("${KAMO_GBARECOMP_DIR}" gbarecomp EXCLUDE_FROM_ALL)
+if(NOT TARGET gbarecomp_hqx)
+    message(FATAL_ERROR "GBARecomp did not build its HQx library (GBARECOMP_ENABLE_HQ2X needs SDL2).")
+endif()
 # The in-game menu offers "Back to main menu" (patch gbarecomp-0003-back-to-menu.patch).
 target_compile_definitions(gbarecomp_runtime PRIVATE KAMO_BACK_TO_MENU=1)
 
@@ -102,6 +108,10 @@ target_compile_definitions(KAMO PRIVATE KAMO_RECOMP=1)
 gbarecomp_target_netplay_view_probe(KAMO src/view_probe_adapter.cpp)
 # Added after the probe copies KAMO's sources: the menu belongs to the game only.
 target_sources(KAMO PRIVATE src/kamo_frontend.cpp src/kamo_settings.cpp src/kamo_update.cpp src/kamo_kirby.cpp)
+# gbarecomp-hqx.dll and its complete source (third-party/hqx) next to KAMO.exe. The menu offers
+# HQ2x-HQ4x when the library is there, under the file name the runtime loads.
+gbarecomp_stage_hq2x(KAMO)
+target_compile_definitions(KAMO PRIVATE "GBARECOMP_HQ2X_MODULE_NAME=\"$<TARGET_FILE_NAME:gbarecomp_hqx>\"")
 if(WIN32)
     # Icon and version information (KAMO_VERSION comes from project()).
     configure_file(package/kamo.rc.in "${CMAKE_CURRENT_BINARY_DIR}/kamo.rc" @ONLY)

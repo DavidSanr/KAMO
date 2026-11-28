@@ -17,6 +17,7 @@ struct Settings {
     int scale = 3;             // window size, times the 240x160 screen
     bool fullscreen = false;
     int volume = 100;          // 0..100
+    std::string filter = "nearest";  // image filter: nearest, smooth, hq2x, hq3x or hq4x
     int input_delay = 0;       // online input delay in frames; 0 = automatic from the ping
     std::string kirby_color;   // online: this player's Kirby colour, "RRGGBB"; empty = original
     bool show_names = true;    // online: players' names above their Kirbys

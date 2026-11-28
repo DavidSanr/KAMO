@@ -11,6 +11,8 @@ runtime used up to 0.1.x was retired in 0.2.x.
 - [x] KAMO's own menu: ROM setup, Play alone / online, options, keyboard keys
 - [x] Back to the main menu from the game
 - [x] Pixel-art main menu, and the same look on every menu screen (0.4.0)
+- [ ] Image filters in Options: sharp pixels, smooth, HQ2x/HQ3x/HQ4x (built; not yet checked in
+  the game)
 - [ ] Game menu (Esc) translated; today only KAMO's menu is in Spanish and English
 - [x] The three multiplayer sub-games with four consoles (test `subgames`)
 - [ ] Coverage of the whole game, including bosses

@@ -59,6 +59,10 @@ See the [roadmap](docs/ROADMAP.md) for details.
    menu** there, or closing the window, returns to KAMO's menu. **Options > Shortcuts** lists
    the other keys.
 
+**Picture.** **Options > Display and sound > Image filter**: Sharp pixels (the original look),
+Smooth, or HQ2x, HQ3x and HQ4x, which round off the edges of the pixel art and use more CPU.
+Online, each player picks their own.
+
 Each time its menu opens, KAMO checks for a new version and updates itself after checking the
 download's size and SHA-256 against the release: an installed copy runs the new installer, a
 portable copy (the zip) swaps its own files for the new ones and opens again. Your settings, ROM
@@ -125,6 +129,9 @@ generated from the ROM, or screenshots of the game.
   [arm-recomp-core](https://github.com/mstan/arm-recomp-core),
   [recomp-net](https://github.com/RetroPortingToolKit/recomp-net) and
   [rbengine](https://github.com/RetroPortingToolKit/rbengine) (MIT).
+- [hqx](https://github.com/grom358/hqx) by Maxim Stepin and Cameron Zemek (LGPL-2.1-or-later),
+  included in GBARecomp: the HQ2x/HQ3x/HQ4x image filters, shipped as the separate, replaceable
+  `gbarecomp-hqx.dll` with its source.
 - [recomp-ui](https://github.com/mstan/recomp-ui) (MIT): the online lobby, the in-game menu and its
   copy of [Dear ImGui](https://github.com/ocornut/imgui) (MIT), used for KAMO's menu.
 - [Inno Setup](https://jrsoftware.org/isinfo.php): builds the installer.

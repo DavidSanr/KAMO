@@ -12,11 +12,15 @@ $version = (Select-String recomp/CMakeLists.txt -Pattern 'project\(KAMORecomp VE
 $out = Join-Path $root $OutDir
 $pkg = Join-Path $out "KAMO"
 if (Test-Path $pkg) { Remove-Item -Recurse -Force $pkg }
-New-Item -ItemType Directory -Force "$pkg\assets\fonts", "$pkg\assets\kamo", "$pkg\licenses" | Out-Null
+New-Item -ItemType Directory -Force "$pkg\assets\fonts", "$pkg\assets\kamo", "$pkg\licenses", "$pkg\third-party" | Out-Null
 
 $build = Join-Path $root $BuildDir
 Copy-Item "$build\KAMO.exe", "$build\SDL2.dll", "$build\libgcc_s_seh-1.dll", "$build\libstdc++-6.dll",
-          "$build\libwinpthread-1.dll" $pkg
+          "$build\libwinpthread-1.dll", "$build\gbarecomp-hqx.dll" $pkg
+# The HQ2x-HQ4x filters' library (LGPL-2.1-or-later) ships with its complete source: the folder
+# gbarecomp-hqx.dll is built from, with its build file, authors and license.
+Copy-Item -Recurse external/gbarecomp/third_party/hqx "$pkg\third-party\hqx"
+if (-not (Test-Path "$pkg\third-party\hqx\COPYING")) { throw "the hqx source and license are missing from the package" }
 Copy-Item "$build\assets\fonts\LatoLatin-Bold.ttf", "$build\assets\fonts\LatoLatin-Regular.ttf" "$pkg\assets\fonts"
 Copy-Item assets/logo/kamo-logo.png "$pkg\assets\kamo\logo.png"
 Copy-Item assets/icon/kamo-icon.png "$pkg\assets\kamo\icon.png"
@@ -28,6 +32,7 @@ $licenses = @{
     "KAMO-LICENSE.txt"            = "LICENSE"
     "THIRD_PARTY_NOTICES.md"      = "THIRD_PARTY_NOTICES.md"
     "GBARecomp-LICENSE.md"        = "external/gbarecomp/LICENSE"
+    "hqx-LICENSE.txt"             = "external/gbarecomp/third_party/hqx/COPYING"
     "arm-recomp-core-LICENSE.txt" = "external/gbarecomp/external/arm-recomp-core/LICENSE"
     "rbengine-LICENSE.txt"        = "external/gbarecomp/external/rbengine/LICENSE"
     "recomp-net-LICENSE.txt"      = "external/gbarecomp/external/recomp-net/LICENSE"

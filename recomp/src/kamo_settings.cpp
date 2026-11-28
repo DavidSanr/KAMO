@@ -36,6 +36,7 @@ Settings load_settings(const std::filesystem::path& dir) {
         else if (key == "scale") s.scale = std::clamp(to_int(value, 3), 1, 8);
         else if (key == "fullscreen") s.fullscreen = value == "1";
         else if (key == "volume") s.volume = std::clamp(to_int(value, 100), 0, 100);
+        else if (key == "filter") s.filter = value;  // the menu checks it (kImageFilters)
         else if (key == "input_delay") s.input_delay = std::clamp(to_int(value, 0), 0, 10);
         else if (key == "kirby_color") s.kirby_color = value.size() == 6 ? value : "";
         else if (key == "show_names") s.show_names = value != "0";
@@ -50,6 +51,7 @@ void save_settings(const std::filesystem::path& dir, const Settings& s) {
         << "scale = " << s.scale << "\n"
         << "fullscreen = " << (s.fullscreen ? 1 : 0) << "\n"
         << "volume = " << s.volume << "\n"
+        << "filter = " << s.filter << "\n"
         << "input_delay = " << s.input_delay << "\n"
         << "kirby_color = " << s.kirby_color << "\n"
         << "show_names = " << (s.show_names ? 1 : 0) << "\n";

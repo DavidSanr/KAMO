@@ -12,7 +12,8 @@ Play
   (public, or private with a password) or join one from the list. Everyone presses "I'm ready" and the host starts the match.
 - Close the game window to save an online match. To go on later, everyone ticks
   "Continue the last saved match" in the room before the host starts.
-- Options: window size, full screen, volume, keyboard keys, online input delay.
+- Options: window size, full screen, volume, image filter (sharp pixels, smooth, HQ2x-HQ4x),
+  keyboard keys, online input delay.
 
 Updates
 - KAMO checks for a new version when it opens and offers to update itself (installed copies).
@@ -21,3 +22,5 @@ Updates
 KAMO is an unofficial fan project, not affiliated with Nintendo or HAL Laboratory.
 This build includes GBARecomp (PolyForm Noncommercial License 1.0.0): it may only be used and
 shared for noncommercial purposes. License texts are in the "licenses" folder.
+The HQ2x-HQ4x filters use hqx (LGPL-2.1-or-later) in the separate gbarecomp-hqx.dll. Its complete
+source is in the "third-party\hqx" folder; you may rebuild the library and replace the DLL.

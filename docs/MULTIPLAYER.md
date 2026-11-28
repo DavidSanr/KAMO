@@ -34,6 +34,8 @@ KAMO uses **input-based netcode** instead:
 - Only **button presses** travel over the network: a few bytes per player per frame.
 - The recompiled game and the runtime are deterministic, so identical input gives identical
   consoles on every PC. Each player sees and hears only their own console.
+- The image filter (Options > Display and sound) only changes the picture each PC shows, after
+  its console drew the frame, so players can pick different ones.
 - Netplay refuses the interpreter fallback: every piece of game code a match reaches must have
   been recompiled. Code the recompiler missed is added to `recomp/game.toml`.
 

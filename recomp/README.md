@@ -45,6 +45,8 @@ Start `KAMO.exe` with no arguments to open KAMO's menu (`recomp/src/kamo_fronten
 first time it asks for the ROM, then offers Play alone, Play online and Options. Settings are
 kept next to the executable in `kamo.ini`, `rom.cfg` and `keybinds.ini`.
 `--rom <kirby.gba>` (or `--no-menu`) boots straight into the game.
+`--linear-filter 1` scales the picture smoothly; KAMO's own `--hqx 2|3|4` first enlarges it with
+HQ2x-HQ4x (`gbarecomp-hqx.dll`, next to the executable). Options > Display and sound passes them.
 
 ## Online
 
@@ -100,7 +102,8 @@ linked play needs that coverage.
 
 `tools/kamo_package.ps1 -BuildDir build-recomp` writes to `dist/`: the `KAMO` folder, the
 portable zip, the installer `KAMO-Setup-<version>.exe` (Inno Setup 6, `recomp/package/kamo-setup.iss`)
-and `SHA256SUMS.txt`. The version comes from `project()` in `recomp/CMakeLists.txt`. Publish the
+and `SHA256SUMS.txt`. The package carries `gbarecomp-hqx.dll` with its complete LGPL source in
+`third-party/hqx`. The version comes from `project()` in `recomp/CMakeLists.txt`. Publish the
 installer with every release: installed copies update themselves from the latest GitHub release
 (`recomp/src/kamo_update.cpp`). Never include a ROM, BIOS, save or anything from `generated/`.
 

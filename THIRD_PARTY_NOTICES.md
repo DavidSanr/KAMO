@@ -68,6 +68,21 @@ The recompiled build links SDL2 and zlib from the MSYS2 MinGW toolchain (license
 the GCC runtime libraries (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`), which
 are covered by the GCC Runtime Library Exception..
 
+## hqx
+
+The HQ2x, HQ3x and HQ4x image filters use hqx (https://github.com/grom358/hqx), Copyright (C) 2003
+Maxim Stepin and Copyright (C) 2010 Cameron Zemek (contributors in its `AUTHORS` file). GBARecomp
+includes its C sources unchanged, from commit `a1c7d415f4bb7b947c4c2e47faf220b0148f4bac`, in
+`external/gbarecomp/third_party/hqx`. hqx is licensed under the GNU Lesser General Public License,
+version 2.1 or later (LGPL-2.1-or-later).
+
+KAMO.exe does not link hqx: it ships only as the separate library `gbarecomp-hqx.dll`, which KAMO
+loads when an HQ filter is chosen. Each download carries its complete source, build file and
+license in the `third-party/hqx` folder, and the license text as `licenses/hqx-LICENSE.txt`. You
+may change that source, rebuild the library (see `third-party/hqx/README.md`) and replace
+`gbarecomp-hqx.dll` with your build. Reverse engineering KAMO to debug such changes is permitted
+as KAMO's MIT License and GBARecomp's license allow; see `third-party/hqx/README.md`.
+
 ## recomp-ui
 
 The online lobby backend and in-game menu of the recompiled build (`external/recomp-ui`); KAMO's

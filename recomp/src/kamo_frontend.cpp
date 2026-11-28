@@ -346,6 +346,7 @@ struct Front {
     std::filesystem::path dir;
     gbarecomp::RunOptions* options = nullptr;
     Settings settings;
+    bool hqx = false;           // gbarecomp-hqx.dll is next to KAMO.exe: HQ2x-HQ4x are offered
     KeyBinding keys[kButtonCount];
     std::filesystem::path rom;
     Screen screen = Screen::Menu;
@@ -1503,10 +1504,10 @@ void screen_room(Front& f) {
                     online_log("kirby looks:%s (names %s)", summary.c_str(), looks.show_names ? "on" : "off");
                 }
                 const auto& l = *f.options->netplay;
-                online_log("launch: %u players, seat %u, route %s, bind %s, peer %s, delay %u, %s%s",
+                online_log("launch: %u players, seat %u, route %s, bind %s, peer %s, delay %u, %s, filter %s%s",
                            l.player_count, l.local_seat, transport_name(gbarecomp::gba_netplay_transport(l)),
                            short_endpoint(l.bind_endpoint).c_str(), short_endpoint(l.peer_endpoint).c_str(),
-                           l.input_delay, l.rollback ? "rollback" : "delay-sync",
+                           l.input_delay, l.rollback ? "rollback" : "delay-sync", f.settings.filter.c_str(),
                            l.resume_path.empty() ? "" : ", resuming the saved match");
                 f.start_game = true;
                 return;
@@ -1664,6 +1665,26 @@ void screen_room(Front& f) {
     }
 }
 
+// Image filters (Options > Display and sound), saved by id in kamo.ini. Smooth scales the picture
+// to the window linearly. HQ2x-HQ4x first enlarge it 2-4 times with hqx (gbarecomp-hqx.dll), then
+// scale it smoothly too: those sizes rarely fit the window exactly, and nearest scaling would
+// give uneven pixel widths. Only this PC's picture changes, so online each player picks their own.
+struct ImageFilter { const char* id; const char* es; const char* en; bool smooth; int hqx; };
+const ImageFilter kImageFilters[] = {
+    {"nearest", "Píxeles nítidos", "Sharp pixels", false, 0},
+    {"smooth", "Suave", "Smooth", true, 0},
+    {"hq2x", "HQ2x", "HQ2x", true, 2},
+    {"hq3x", "HQ3x", "HQ3x", true, 3},
+    {"hq4x", "HQ4x", "HQ4x", true, 4},
+};
+
+// The filter saved as `id`; an unknown one is Sharp pixels.
+const ImageFilter& image_filter(const std::string& id) {
+    for (const auto& filter : kImageFilters)
+        if (id == filter.id) return filter;
+    return kImageFilters[0];
+}
+
 void screen_options(Front& f) {
     heading(T("Opciones", "Options"));
     bool changed = false;
@@ -1676,6 +1697,30 @@ void screen_options(Front& f) {
             changed |= ImGui::Checkbox(T("Pantalla completa", "Full screen"), &f.settings.fullscreen);
             ImGui::SetNextItemWidth(320);
             changed |= ImGui::SliderInt(T("Volumen", "Volume"), &f.settings.volume, 0, 100, "%d%%");
+            const ImageFilter* offered[std::size(kImageFilters)];
+            const char* names[std::size(kImageFilters)];
+            int count = 0, current = 0;
+            for (const auto& filter : kImageFilters) {
+                if (filter.hqx && !f.hqx) continue;
+                if (f.settings.filter == filter.id) current = count;
+                names[count] = T(filter.es, filter.en);
+                offered[count++] = &filter;
+            }
+            ImGui::SetNextItemWidth(320);
+            if (ImGui::Combo(T("Filtro de imagen", "Image filter"), &current, names, count)) {
+                f.settings.filter = offered[current]->id;
+                changed = true;
+            }
+            if (f.hqx)
+                ImGui::TextWrapped("%s", T("HQ2x-HQ4x redondean los bordes del pixel art y usan más CPU. Online, si el "
+                                           "juego le va lento a un jugador, sube el retraso de entrada de todos: con 3 o 4 "
+                                           "jugadores, Suave o HQ2x pesan menos.",
+                                           "HQ2x-HQ4x round off the edges of the pixel art and use more CPU. Online, if "
+                                           "the game runs slowly for one player, the input delay rises for everyone: with "
+                                           "3 or 4 players, Smooth or HQ2x is lighter."));
+            else
+                ImGui::TextDisabled(T("HQ2x-HQ4x necesitan %s junto a KAMO.exe.", "HQ2x-HQ4x need %s next to KAMO.exe."),
+                                    GBARECOMP_HQ2X_MODULE_NAME);
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem(T("Controles", "Controls"))) {
@@ -1820,6 +1865,13 @@ bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options
     // windows of one PC share kamo.ini). Not saved unless Options changes it.
     if (const char* kc = SDL_getenv("KAMO_KIRBY_COLOR"); kc && kc[0])
         f.settings.kirby_color = std::strlen(kc) == 6 ? kc : "";
+    // HQ2x-HQ4x need GBARecomp's hqx library next to KAMO.exe, where the runtime loads it from.
+    // Without it an HQ filter plays as Smooth, its own final scaling; an unknown filter is Sharp
+    // pixels. Not saved unless Options changes something.
+    std::error_code ec;
+    f.hqx = std::filesystem::exists(dir / GBARECOMP_HQ2X_MODULE_NAME, ec);
+    const ImageFilter& saved_filter = image_filter(f.settings.filter);
+    f.settings.filter = saved_filter.hqx && !f.hqx ? "smooth" : saved_filter.id;
     load_keys(dir, f.keys);
     std::snprintf(f.name, sizeof(f.name), "%s", f.settings.name.c_str());
     f.rom = load_rom_path(dir);
@@ -1942,6 +1994,16 @@ bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options
     args.push_back("--volume");
     args.push_back(std::to_string(f.settings.volume));
     if (f.settings.fullscreen) args.push_back("--fullscreen=1");
+    // The image filter: --linear-filter is the runtime's, --hqx KAMO's own (main.cpp takes it).
+    const ImageFilter& filter = image_filter(f.settings.filter);
+    if (filter.smooth) {
+        args.push_back("--linear-filter");
+        args.push_back("1");
+    }
+    if (filter.hqx) {
+        args.push_back("--hqx");
+        args.push_back(std::to_string(filter.hqx));
+    }
     return true;
 }
 
