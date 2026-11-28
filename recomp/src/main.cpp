@@ -6,11 +6,25 @@
 // Online play uses GBARecomp's whole-session netplay: every peer runs all linked consoles
 // and only input crosses the network (delay-sync or rollback). Up to four players.
 
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include "kamo_frontend.h"
 #include "kamo_game.h"
@@ -20,6 +34,72 @@
 #include "runtime.h"
 
 namespace {
+
+// ---- crash notes ----------------------------------------------------------------------------
+// A KAMO that dies mid-match leaves the others waiting with no word of why (a 3-player test lost
+// one player that way). netplay/crash.log next to KAMO.exe gets one line per crash: the
+// exception code and where it happened (module + offset), or the reason of a std::terminate.
+#if defined(_WIN32)
+std::filesystem::path g_crash_log;
+
+void crash_note(const char* text) {
+    if (g_crash_log.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(g_crash_log.parent_path(), ec);
+    if (FILE* out = _wfopen(g_crash_log.c_str(), L"a")) {
+        const std::time_t now = std::time(nullptr);
+        char stamp[32] = {};
+        std::tm tm{};
+        localtime_s(&tm, &now);
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm);
+        std::fprintf(out, "%s  KAMO %s: %s\n", stamp, KAMO_VERSION, text);
+        std::fclose(out);
+    }
+    std::fprintf(stderr, "KAMO crash: %s\n", text);
+}
+
+LONG WINAPI on_crash(EXCEPTION_POINTERS* info) {
+    char line[400];
+    const auto* rec = info ? info->ExceptionRecord : nullptr;
+    const void* at = rec ? rec->ExceptionAddress : nullptr;
+    char module[MAX_PATH] = "?";
+    std::uintptr_t offset = 0;
+    HMODULE base = nullptr;
+    if (at && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                 static_cast<LPCSTR>(at), &base) && base) {
+        GetModuleFileNameA(base, module, sizeof(module));
+        offset = reinterpret_cast<std::uintptr_t>(at) - reinterpret_cast<std::uintptr_t>(base);
+    }
+    const char* name = std::strrchr(module, '\\');
+    std::snprintf(line, sizeof(line), "crash: exception 0x%08lX at %s+0x%llX%s",
+                  rec ? static_cast<unsigned long>(rec->ExceptionCode) : 0ul, name ? name + 1 : module,
+                  static_cast<unsigned long long>(offset),
+                  rec && rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2
+                      ? (rec->ExceptionInformation[0] ? " (write)" : " (read)") : "");
+    crash_note(line);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+void on_terminate() {
+    std::string why = "crash: std::terminate";
+    if (const auto e = std::current_exception()) {
+        try { std::rethrow_exception(e); }
+        catch (const std::exception& x) { why += std::string(": ") + x.what(); }
+        catch (...) { why += ": unknown exception"; }
+    }
+    crash_note(why.c_str());
+    std::abort();
+}
+
+void install_crash_notes(const std::filesystem::path& dir) {
+    g_crash_log = dir / "netplay" / "crash.log";
+    SetUnhandledExceptionFilter(on_crash);
+    std::set_terminate(on_terminate);
+}
+#else
+void install_crash_notes(const std::filesystem::path&) {}
+void crash_note(const char*) {}
+#endif
 
 // Exit code of a menu child whose game ended: the parent opens the menu again.
 constexpr int kBackToMenu = 42;
@@ -61,6 +141,7 @@ int main(int argc, char** argv) {
     options.builtin_rom_sha1 = kamo::kRomSha1;
     options.launcher_region = "USA";
     const auto dir = gbarecomp::player_config_directory(options, argv[0]);
+    install_crash_notes(dir);
 
     auto netplay = kamo::make_netplay_launch();
     std::vector<std::string> args(argv, argv + argc);
@@ -120,6 +201,14 @@ int main(int argc, char** argv) {
     if (menu_child) return kBackToMenu;
     for (;;) {
         const int code = kamo::run_self_and_wait(kMenuChild);
-        if (code != kBackToMenu) return code < 0 ? result : code;
+        if (code != kBackToMenu) {
+            // A menu child that did not return normally (0) died: say so, with its exit code.
+            if (code != 0) {
+                char line[96];
+                std::snprintf(line, sizeof(line), "KAMO closed unexpectedly (exit code 0x%08X)", unsigned(code));
+                crash_note(line);
+            }
+            return code < 0 ? result : code;
+        }
     }
 }

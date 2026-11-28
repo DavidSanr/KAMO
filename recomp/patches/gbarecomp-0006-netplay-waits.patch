@@ -1,0 +1,144 @@
+diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
+index 63c2522..8b567f0 100644
+--- a/src/runtime/host_window.cpp
++++ b/src/runtime/host_window.cpp
+@@ -534,6 +534,7 @@ struct Backend {
+     double       fps_value = 0.0;   // last readout, also drawn on screen
+     std::string  net_text;              // online connection line under the readout
+     int          net_quality = 0;       // 0 good, 1 fair, 2 poor (the dot's colour)
++    std::string  alert_text;            // centred banner (netplay: a player is not answering)
+     std::string  title;                 // base window title (readout restores it)
+     Uint32       fps_window_start = 0;
+     int          fps_presents = 0;
+@@ -1467,9 +1468,25 @@ void draw_fps(Backend* b, HostOverlay& ov) {
+ // the virtual pad and its toggle, the engine long-press cue, then (runtime UI
+ // builds) the settings menu on top. Nothing here reads or writes guest state
+ // except through the game's own overlay callback.
++// A centred banner over the game (e.g. "Waiting for Player 3 - 12 s"); empty hides it.
++void draw_alert(Backend* b, HostOverlay& ov) {
++    if (b->alert_text.empty() || !ov.text_supported()) return;
++    const char* text = b->alert_text.c_str();
++    const float mm = ov.drawable_px_per_mm();
++    const float size = 4.5f * mm, pad = 2.0f * mm;
++    const float w = ov.text_width(text, size, OverlaySpace::Drawable) + pad * 2.0f;
++    const float h = size + pad * 2.0f;
++    const auto rect = ov.game_rect();
++    const float x = rect.x + (rect.width - w) * 0.5f;
++    const float y = rect.y + rect.height * 0.5f - h * 0.5f;
++    ov.fill_rect(x, y, w, h, pad, {20, 12, 38, 220}, OverlaySpace::Drawable);
++    ov.text(x + pad, y + pad, size, {255, 236, 150, 255}, text, OverlayAlign::Left, OverlaySpace::Drawable);
++}
++
+ void draw_host_chrome(Backend* b, HostOverlay& ov, bool menu_open) {
+     if (menu_open) return;
+     draw_fps(b, ov);
++    draw_alert(b, ov);
+     if (b->host_overlay) b->host_overlay(&ov);
+     draw_touch_pad(b, ov);
+     draw_pad_toggle(b, ov);
+@@ -3352,6 +3369,10 @@ void HostWindow::set_net_readout(const char* text, int quality) {
+     b->net_text = text ? text : "";
+     b->net_quality = quality;
+ }
++void HostWindow::set_alert(const char* text) {
++    if (!open_ || !impl_) return;
++    static_cast<Backend*>(impl_)->alert_text = text ? text : "";
++}
+ 
+ void HostWindow::service_events() {
+     if (!open_ || !impl_) return;
+@@ -3850,6 +3871,7 @@ void host_request_settings_menu() {}
+ void HostWindow::set_fps_readout(bool /*on*/) {}
+ bool HostWindow::fps_readout() const { return false; }
+ void HostWindow::set_net_readout(const char* /*text*/, int /*quality*/) {}
++void HostWindow::set_alert(const char* /*text*/) {}
+ bool HostWindow::assist_tools_enabled() const { return true; }
+ int HostWindow::fast_forward_multiplier() const { return 4; }
+ 
+diff --git a/src/runtime/host_window.h b/src/runtime/host_window.h
+index 84f0c18..d486a23 100644
+--- a/src/runtime/host_window.h
++++ b/src/runtime/host_window.h
+@@ -163,6 +163,8 @@ public:
+     // Online: one line under the FPS readout about the connection, after a dot coloured by
+     // quality (0 good, 1 fair, 2 poor). Empty or null hides it. Drawn with the FPS readout.
+     void set_net_readout(const char* text, int quality);
++    // A centred banner over the game until cleared with "" or null (netplay waits).
++    void set_alert(const char* text);
+     bool assist_tools_enabled() const;
+     int  fast_forward_multiplier() const;
+ 
+diff --git a/src/runtime/multiplayer_netplay.cpp b/src/runtime/multiplayer_netplay.cpp
+index 5152629..d2610ae 100644
+--- a/src/runtime/multiplayer_netplay.cpp
++++ b/src/runtime/multiplayer_netplay.cpp
+@@ -9,7 +9,8 @@
+ 
+ namespace gbarecomp {
+ GbaConnectionStatus gba_netplay_connection_status(const RNetSession* session) {
+-    constexpr std::uint32_t grace=60000, show_after=2000;
++    // KAMO: 20 s, not 60: a player whose game closed froze everyone for a minute with no word.
++    constexpr std::uint32_t grace=20000, show_after=2000;
+     if (!session) return {GbaConnectionPhase::Connecting,grace};
+     RNetSessionStats stats{}; rnet_session_get_stats(session,&stats);
+     const unsigned seats=std::min<unsigned>(stats.slot_count,RNET_MAX_SLOTS);
+diff --git a/src/runtime/multiplayer_runner.cpp b/src/runtime/multiplayer_runner.cpp
+index 155dd08..af8c32c 100644
+--- a/src/runtime/multiplayer_runner.cpp
++++ b/src/runtime/multiplayer_runner.cpp
+@@ -174,6 +174,8 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+     };
+     std::string previous_title;
+     bool closing=false;
++    bool waiting_logged=false;
++    auto last_present=GbaNetplayPacer::Clock::now();
+     while (true) {
+         if (launch.pump_lobby) launch.pump_lobby();
+         const auto events=window.pump();
+@@ -249,8 +251,11 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+                 if (now - net.window >= std::chrono::seconds(30)) { net.window = now; net_summary("last"); }
+             }
+         }
+-        if (match.phase()==GbaNetplayMatch::Phase::Failed)
++        if (match.phase()==GbaNetplayMatch::Phase::Failed) {
++            net_summary("final");
++            if (launch.log_line) launch.log_line("match failed: "+match.error());
+             throw std::runtime_error(match.error());
++        }
+         if (match.checkpoint_pending() && !boot.finish_tick) closing=true;
+         if (match.phase()==GbaNetplayMatch::Phase::CheckpointReady) {
+             net_summary("final");
+@@ -277,8 +282,32 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+                 std::string("Saving and leaving - close again to discard") :
+             "Online - Player "+std::to_string(launch.seat_machine[launch.local_seat]+1);
+         const auto title=boot.title+" - "+status;
+-        if (title!=previous_title) { window.set_title(title.c_str()); previous_title=title; }
++        if (title!=previous_title) {
++            window.set_title(title.c_str()); previous_title=title;
++            // The same news over the game: the title bar is hidden in fullscreen.
++            if (connection.phase==GbaConnectionPhase::Reconnecting) {
++                window.set_alert(("Waiting for "+gba_netplay_seat_names(connection.seats)+" - "+
++                    std::to_string((connection.grace_remaining_ms+999)/1000)+" s").c_str());
++                if (launch.log_line && !waiting_logged) {
++                    launch.log_line("waiting for "+gba_netplay_seat_names(connection.seats)+" (no input received)");
++                    waiting_logged=true;
++                }
++            } else {
++                window.set_alert("");
++                if (waiting_logged && connection.phase==GbaConnectionPhase::Connected && launch.log_line)
++                    launch.log_line("every player is answering again");
++                waiting_logged=false;
++            }
++        }
++        // While the match waits no frame arrives to carry that banner: show the last one again.
++        if (connection.phase==GbaConnectionPhase::Reconnecting && now-last_present>=std::chrono::milliseconds(250)) {
++            if (const auto* pixels=presentation->pixels()) {
++                window.present(pixels,presentation->width(),presentation->height());
++                last_present=now;
++            }
++        }
+         if (match.take_output(output)) {
++            last_present=now;
+             // Canonical consoles keep no raster. After a mid-frame restore,
+             // wait for a complete private presentation, while audio advances.
+             if (launch.before_present) launch.before_present(simulation.input_machine(launch.local_seat));

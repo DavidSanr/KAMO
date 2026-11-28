@@ -26,24 +26,38 @@ if(KAMO_WITH_BIOS AND NOT EXISTS "${KAMO_BIOS_DIR}/bios_recompiled.cpp")
 endif()
 
 # Small KAMO changes to the submodules, kept as patches in recomp/patches
-# (gbarecomp-*.patch, recomp-ui-*.patch) and applied to each checkout once. A patch that
-# already applies in reverse is skipped.
+# (gbarecomp-*.patch, recomp-ui-*.patch) and applied to each checkout once, in order. The
+# patches form a series: a later one may change lines next to an earlier one, so that earlier
+# one no longer reverse-applies on its own. The newest patch that reverse-applies marks how far
+# the series is applied; only the patches after it are applied.
 find_package(Git REQUIRED)
 function(kamo_apply_patches prefix checkout)
     file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/patches/${prefix}-*.patch")
     list(SORT patches)
-    foreach(patch IN LISTS patches)
+    list(LENGTH patches count)
+    set(first 0)
+    set(index ${count})
+    while(index GREATER 0)
+        math(EXPR index "${index} - 1")
+        list(GET patches ${index} patch)
         execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${patch}"
             WORKING_DIRECTORY "${checkout}" RESULT_VARIABLE applied OUTPUT_QUIET ERROR_QUIET)
-        if(NOT applied EQUAL 0)
-            execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${patch}"
-                WORKING_DIRECTORY "${checkout}" RESULT_VARIABLE failed)
-            if(NOT failed EQUAL 0)
-                message(FATAL_ERROR "Cannot apply ${patch} to ${checkout}")
-            endif()
-            message(STATUS "KAMO: applied ${patch}")
+        if(applied EQUAL 0)
+            math(EXPR first "${index} + 1")
+            break()
         endif()
-    endforeach()
+    endwhile()
+    set(index ${first})
+    while(index LESS count)
+        list(GET patches ${index} patch)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${patch}"
+            WORKING_DIRECTORY "${checkout}" RESULT_VARIABLE failed)
+        if(NOT failed EQUAL 0)
+            message(FATAL_ERROR "Cannot apply ${patch} to ${checkout}")
+        endif()
+        message(STATUS "KAMO: applied ${patch}")
+        math(EXPR index "${index} + 1")
+    endwhile()
 endfunction()
 kamo_apply_patches(gbarecomp "${KAMO_GBARECOMP_DIR}")
 kamo_apply_patches(recomp-ui "${KAMO_RECOMP_UI_DIR}")

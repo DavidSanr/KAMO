@@ -317,10 +317,14 @@ int free_udp_port(int preferred) {
 // measures through its server, which overstates a direct link: the start errs on the safe
 // side and the match's own controller then lowers it within seconds (it raises it as well
 // when inputs arrive late). The floor 3 is that controller's own floor.
+constexpr int kPingUnmeasured = 5000;  // ms; at or above it the lobby has no measurement
+constexpr int kRelayDelayMax = 10;     // frames: the most the controller may use for 3-4 seats
 struct StartDelay { int frames; int path_ms; };
 StartDelay start_delay(std::vector<int> rtts) {
     constexpr double kFrameMs = 1000.0 / 59.7275;
-    std::erase_if(rtts, [](int r) { return r < 0; });
+    // The lobby reports a ping it has not measured yet as a huge value (60000 ms was seen):
+    // only plausible round trips count.
+    std::erase_if(rtts, [](int r) { return r < 0 || r >= kPingUnmeasured; });
     if (rtts.empty()) return {5, -1};
     std::sort(rtts.rbegin(), rtts.rend());
     const bool hub = rtts.size() >= 2;
@@ -1277,6 +1281,9 @@ void crown(float px = 2, float line_h = 0) {
 // player sends theirs on entering and again whenever the player count changes, since a player
 // who joins later starts with an empty chat ring.
 constexpr const char* kColorTag = "#kamo-color ";
+// Off for now: the 3-player tests point at a crash on one PC and these per-PC presentation
+// hooks (palette override, name tags) are the only code that runs on one PC alone.
+constexpr bool kKirbyLooks = false;
 
 struct ColorChoice { const char* es; const char* en; std::uint32_t rgb; };
 const ColorChoice kColorChoices[] = {
@@ -1389,6 +1396,23 @@ void draw_chat(Front& f, const std::string& host_name, float height) {
 // One line on the room's connection, from recomp-net's host relay: in rooms of three or more
 // the host carries the match, so its UDP port must be reachable by every guest. recomp-ui's own
 // relay_status says nothing in rooms the server marks for ICE, which this build cannot run.
+// Rooms of three or more: true once the host's port is open and every guest has proven it
+// reaches it. Without that the match cannot connect (the server starts it anyway and every
+// window hangs on "Connecting"), so the host's Start waits for it.
+bool host_relay_ready() {
+    RNetHostRelayStatus st{};
+    if (!rnet_lobby_host_relay_status(&st) || st.role != 1) return false;
+    if (!st.port.done || !st.port.endpoint[0]) return false;
+    int guests = 0, proven = 0;
+    for (int i = 0, n = rnet_lobby_member_count(); i < n; ++i) {
+        RNetLobbyMember m{};
+        if (!rnet_lobby_member_get(i, &m) || m.is_spectator || rnet_lobby_member_is_host(&m)) continue;
+        ++guests;
+        if (!std::strcmp(m.path, "direct") && m.path_fresh) ++proven;
+    }
+    return guests > 0 && proven == guests;
+}
+
 std::string connection_status(Front& f, bool& problem) {
     RNetHostRelayStatus st{};
     char buf[320];
@@ -1457,8 +1481,10 @@ void screen_room(Front& f) {
     }
     f.create_sent = false;
     f.waiting_since = 0;
-    share_my_color(f, np->member_count(np->ctx));
-    read_room_colors(f);
+    if (kKirbyLooks) {
+        share_my_color(f, np->member_count(np->ctx));
+        read_room_colors(f);
+    }
     if (np->launch_pending(np->ctx)) {
         RecompLauncherCNetplayLaunch launch{};
         if (np->fill_launch(np->ctx, &launch) && launch.enabled) {
@@ -1482,7 +1508,7 @@ void screen_room(Front& f) {
                     }
                 }
                 f.options->netplay->log_line = [](const std::string& line) { online_log("%s", line.c_str()); };
-                {   // Names and colours by cable port: lobby seat s plays cable port seat_machine[s].
+                if (kKirbyLooks) {   // Names and colours by cable port: lobby seat s plays cable port seat_machine[s].
                     KirbyLooks looks;
                     looks.show_names = f.settings.show_names;
                     looks.colors.fill(kOriginalColor);
@@ -1503,6 +1529,17 @@ void screen_room(Front& f) {
                     online_log("kirby looks:%s (names %s)", summary.c_str(), looks.show_names ? "on" : "off");
                 }
                 const auto& l = *f.options->netplay;
+                // 3-4 seats ride the host relay: cap how far the delay controller may climb (it
+                // reached 16 frames on a 55 ms link). Read once by the engine of this match.
+                {
+                    const int cap = l.player_count >= 3 ? std::max(kRelayDelayMax, int(l.input_delay)) : 16;
+#if defined(_WIN32)
+                    _putenv_s("RBE_RB_DELAY_MAX", std::to_string(cap).c_str());
+#else
+                    setenv("RBE_RB_DELAY_MAX", std::to_string(cap).c_str(), 1);
+#endif
+                    online_log("delay may adjust up to %d frames", cap);
+                }
                 online_log("launch: %u players, seat %u, route %s, bind %s, peer %s, delay %u, %s%s",
                            l.player_count, l.local_seat, transport_name(gbarecomp::gba_netplay_transport(l)),
                            short_endpoint(l.bind_endpoint).c_str(), short_endpoint(l.peer_endpoint).c_str(),
@@ -1556,7 +1593,7 @@ void screen_room(Front& f) {
         for (int i = 0; i < count; ++i) {
             RecompLauncherCNetplayMember m{};
             if (!np->member_get(np->ctx, i, &m)) continue;
-            if (!m.is_local && m.latency_ms > slowest) slowest = m.latency_ms;
+            if (!m.is_local && m.latency_ms < kPingUnmeasured && m.latency_ms > slowest) slowest = m.latency_ms;
             if (!m.is_local) rtts.push_back(m.latency_ms);
             ImGui::TableNextRow(0, 40);
             ImGui::TableNextColumn();
@@ -1572,7 +1609,7 @@ void screen_room(Front& f) {
                 std::uint32_t color = kOriginalColor;
                 if (m.is_local) color = parse_kirby_color(f.settings.kirby_color);
                 else if (const auto it = f.kirby_colors.find(m.display_name); it != f.kirby_colors.end()) color = it->second;
-                if (color != kOriginalColor) { color_swatch(color); ImGui::SameLine(0, 6); }
+                if (kKirbyLooks && color != kOriginalColor) { color_swatch(color); ImGui::SameLine(0, 6); }
             }
             ImGui::AlignTextToFramePadding();
             ImGui::Text("%s%s", m.display_name, m.is_local ? T("  - tú", "  - you") : "");
@@ -1582,7 +1619,8 @@ void screen_room(Front& f) {
             else ImGui::TextDisabled("%s", T("Esperando", "Waiting"));
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            if (!m.is_local && m.latency_ms >= 0) ImGui::Text("%d ms", m.latency_ms);
+            if (!m.is_local && m.latency_ms >= 0 && m.latency_ms < kPingUnmeasured) ImGui::Text("%d ms", m.latency_ms);
+            else if (!m.is_local) ImGui::TextDisabled("...");
         }
         ImGui::EndTable();
     }
@@ -1620,7 +1658,8 @@ void screen_room(Front& f) {
         np->set_ready(np->ctx, ready ? 0 : 1);
     ImGui::SameLine();
     if (host) {
-        const bool can_start = count >= 2 && np->all_ready(np->ctx);
+        const bool relay_ok = count < 3 || lan_test() || host_relay_ready();
+        const bool can_start = count >= 2 && np->all_ready(np->ctx) && relay_ok;
         if (button(T("Empezar partida", "Start match"), 260, can_start)) {
             const bool fixed = f.settings.input_delay > 0;
             const StartDelay sd = start_delay(rtts);
@@ -1655,6 +1694,13 @@ void screen_room(Front& f) {
     if (host && !(count >= 2 && np->all_ready(np->ctx)))
         centered_text(T("La partida empieza cuando todos (2 o más) estén listos.",
                         "The match can start once everyone (2 or more) is ready."), kSoftInk);
+    else if (host && count >= 3 && !lan_test() && !host_relay_ready())
+        centered_text(T("Con 3 o más jugadores, tu PC lleva la partida: espera a que todos te alcancen "
+                        "(línea Conexión). Si no llegan, activa UPnP en tu router, abre el puerto UDP o "
+                        "deja que otro jugador sea el anfitrión.",
+                        "With 3 or more players your PC carries the match: wait until everyone reaches you "
+                        "(Connection line). If they cannot, turn on UPnP on your router, forward the UDP port "
+                        "or let another player host."), kBad);
     draw_message(f);
     ImGui::SetCursorPos(ImVec2(28, ImGui::GetWindowHeight() - 62));
     if (back_button(T("Salir de la sala", "Leave room"), 200)) {
@@ -1751,7 +1797,7 @@ void screen_options(Front& f) {
             }
             ImGui::EndTabItem();
         }
-        if (ImGui::BeginTabItem(T("Tu Kirby", "Your Kirby"))) {
+        if (kKirbyLooks && ImGui::BeginTabItem(T("Tu Kirby", "Your Kirby"))) {
             ImGui::Spacing();
             ImGui::TextWrapped("%s", T("Tu color en las partidas online: todos los jugadores ven a tu Kirby así. "
                                        "Cada uno elige el suyo.",
