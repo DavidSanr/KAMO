@@ -59,6 +59,11 @@ See the [roadmap](docs/ROADMAP.md) for details.
    menu** there, or closing the window, returns to KAMO's menu. **Options > Shortcuts** lists
    the other keys.
 
+**16:9 screens.** The game was made for the GBA's 3:2 screen, so full screen on a 16:9 monitor
+leaves bars at the sides. **Options > Display and sound > Stretch to fill the screen** removes
+them, alone and online (each player chooses for their own screen): the picture gets wider and
+shows no more of the level.
+
 Each time its menu opens, KAMO checks for a new version and updates itself after checking the
 download's size and SHA-256 against the release: an installed copy runs the new installer, a
 portable copy (the zip) swaps its own files for the new ones and opens again. Your settings, ROM

@@ -16,6 +16,7 @@ struct Settings {
     std::string name;          // online display name
     int scale = 3;             // window size, times the 240x160 screen
     bool fullscreen = false;
+    bool stretch = false;      // picture stretched over the whole window or screen, no bars
     int volume = 100;          // 0..100
     int input_delay = 0;       // online input delay in frames; 0 = automatic from the ping
     std::string kirby_color;   // online: this player's Kirby colour, "RRGGBB"; empty = original

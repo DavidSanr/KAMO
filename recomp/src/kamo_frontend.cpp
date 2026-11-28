@@ -1674,6 +1674,16 @@ void screen_options(Front& f) {
             ImGui::SetNextItemWidth(320);
             changed |= ImGui::SliderInt(T("Tamaño de la ventana", "Window size"), &f.settings.scale, 1, 6, "x%d");
             changed |= ImGui::Checkbox(T("Pantalla completa", "Full screen"), &f.settings.fullscreen);
+            changed |= ImGui::Checkbox(T("Estirar para llenar la pantalla (16:9)", "Stretch to fill the screen (16:9)"),
+                                       &f.settings.stretch);
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextDisabled("%s", T("El juego es 3:2: en una pantalla 16:9 quedan franjas a los lados. Estirada, la "
+                                        "imagen las cubre, pero se ve más ancha y no muestra más del nivel. En ventana, "
+                                        "arrastra sus bordes para darle cualquier forma.",
+                                        "The game is 3:2, so a 16:9 screen shows bars at the sides. Stretched, the "
+                                        "picture covers them, but it looks wider and shows no more of the level. In a "
+                                        "window, drag its edges to any shape."));
+            ImGui::PopTextWrapPos();
             ImGui::SetNextItemWidth(320);
             changed |= ImGui::SliderInt(T("Volumen", "Volume"), &f.settings.volume, 0, 100, "%d%%");
             ImGui::EndTabItem();
@@ -1942,6 +1952,12 @@ bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options
     args.push_back("--volume");
     args.push_back(std::to_string(f.settings.volume));
     if (f.settings.fullscreen) args.push_back("--fullscreen=1");
+    if (f.settings.stretch) {
+        args.push_back("--stretch");
+        args.push_back("1");
+    }
+    // Alone, the game window can be reshaped only with Stretch on (online windows always can).
+    options.freely_resizable_window = f.settings.stretch;
     return true;
 }
 
