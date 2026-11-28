@@ -32,7 +32,8 @@ runtime used up to 0.1.x was retired in 0.2.x.
 - [x] Each player's Kirby colour, seen by everyone, and names above the Kirbys
 - [ ] The same colour for your Kirby when playing alone
 - [ ] Host relay over ICE (no port to open on the host), or the server relay, for 3-4 players
-- [ ] Write online progress back to each player's single-player save
+- [ ] Write online progress back to each player's single-player save (opt-in in Options > Online;
+  not yet tested with the game)
 - [ ] LAN / direct-IP rooms with more than two seats
 
 ## 3. Release

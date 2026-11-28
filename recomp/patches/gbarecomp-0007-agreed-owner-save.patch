@@ -1,0 +1,73 @@
+diff --git a/src/runtime/multiplayer_launch.h b/src/runtime/multiplayer_launch.h
+index 78c18a8..492fad1 100644
+--- a/src/runtime/multiplayer_launch.h
++++ b/src/runtime/multiplayer_launch.h
+@@ -60,6 +60,12 @@ struct GbaNetplayLaunch {
+     std::string bind_endpoint, peer_endpoint;
+     std::filesystem::path checkpoint_path;
+     std::filesystem::path resume_path;
++    // Optional: called once after this match's agreed paired save is stored, with this
++    // player's single-player save path and their own console's cartridge save as the match
++    // started it and as everyone agreed it (decoded from the agreed snapshot, never the live
++    // consoles; empty if that failed). The match is over: nothing done here reaches a peer.
++    std::function<void(const std::filesystem::path& local_save,const std::vector<std::uint8_t>& started,
++                       const std::vector<std::uint8_t>& agreed)> agreed_owner_save;
+     std::string program_id, build_identity, content_sha256;
+     void (*setup_instance)(GbaInstance&)=nullptr;
+     std::function<void()> pump_lobby;
+diff --git a/src/runtime/multiplayer_runner.cpp b/src/runtime/multiplayer_runner.cpp
+index 155dd08..5f39b46 100644
+--- a/src/runtime/multiplayer_runner.cpp
++++ b/src/runtime/multiplayer_runner.cpp
+@@ -38,6 +38,10 @@ void load_owner_save(gba::GbaSave& save,const std::filesystem::path& path) {
+     if (!loaded) throw std::runtime_error("player save does not fit the cartridge");
+     save.clear_dirty();
+ }
++// A cartridge save chip's bytes, the counterpart of load_owner_save.
++std::vector<std::uint8_t> owner_save_bytes(const gba::GbaSave& save) {
++    return save.flash_enabled() ? save.flash_bytes() : save.sram_enabled() ? save.sram_bytes() : save.eeprom_bytes();
++}
+ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+     validate_gba_netplay_launch(launch);
+     const auto checkpoint_path=launch.checkpoint_path.empty() ?
+@@ -62,6 +66,7 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+         config.input_machines.push_back(launch.seat_machine[id]);
+     }
+     config.links={std::move(link)};
++    const auto session_config=config; // decodes the agreed owner save at the end
+     GbaMultiplayerSession simulation(std::move(config));
+     simulation.set_native_slices(true);
+     for (unsigned id=0;id<players;++id) {
+@@ -116,6 +121,9 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+         unsigned seat;
+         ~DetachPresentation() { simulation.input_machine(seat).ppu.set_presentation_observer(nullptr); }
+     } detach{simulation, launch.local_seat};
++    // This player's own cartridge save as the match starts it: the file on a cold start, this
++    // console in the archive on a resume (startup re-applies the same bytes).
++    const auto started_save=owner_save_bytes(simulation.input_machine(launch.local_seat).bus.save());
+     GbaNetplayMatch match(simulation,std::move(options));
+     const auto transport=gba_netplay_transport(launch);
+     if ((transport==GbaNetplayTransport::Hub ?
+@@ -267,6 +275,22 @@ int run(const GbaNetplayLaunch& launch,const GbaNetplayBoot& boot) {
+                 if (launch.pump_lobby) launch.pump_lobby();
+                 window.pump(); match.poll(false); pacer.idle();
+             }
++            if (launch.agreed_owner_save) {
++                // Decoded into a scratch session, never read from the live one: with rollback
++                // the live consoles may have run past the boundary on predicted input, and the
++                // live session stays as the match left it. An empty `agreed` reports a failure.
++                std::vector<std::uint8_t> agreed;
++                try {
++                    GbaMultiplayerSession scratch(session_config);
++                    if (!scratch.load_state(match.checkpoint().state,&error)) throw std::runtime_error(error);
++                    agreed=owner_save_bytes(scratch.input_machine(launch.local_seat).bus.save());
++                } catch (const std::exception& e) {
++                    const auto line=std::string("netplay agreed owner save not decoded: ")+e.what();
++                    std::fprintf(stderr,"%s\n",line.c_str());
++                    if (launch.log_line) launch.log_line(line);
++                }
++                launch.agreed_owner_save(boot.local_save,started_save,agreed);
++            }
+             return 0;
+         }
+         const auto connection=match.connection();

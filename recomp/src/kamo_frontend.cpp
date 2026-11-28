@@ -1482,6 +1482,22 @@ void screen_room(Front& f) {
                     }
                 }
                 f.options->netplay->log_line = [](const std::string& line) { online_log("%s", line.c_str()); };
+                // Options > Online: once everyone has agreed the save, this player's own console save
+                // goes to their single-player save (copy_online_save); the next menu says how it went.
+                if (f.settings.copy_online_progress) {
+                    const bool resumed = !f.options->netplay->resume_path.empty();
+                    f.options->netplay->agreed_owner_save = [dir = f.dir, resumed](const std::filesystem::path& save,
+                            const std::vector<std::uint8_t>& started, const std::vector<std::uint8_t>& agreed) {
+                        std::string detail;
+                        const OnlineCopy result = copy_online_save(save, started, agreed, resumed, detail);
+                        online_log("single-player save %s: %s%s%s", utf8(save.filename()).c_str(),
+                                   online_copy_name(result), detail.empty() ? "" : ", ", detail.c_str());
+                        if (result != OnlineCopy::Unchanged)
+                            std::ofstream(dir / "netplay" / "online-save.txt", std::ios::trunc) << online_copy_name(result) << "\n";
+                    };
+                } else {
+                    f.options->netplay->agreed_owner_save = nullptr;
+                }
                 {   // Names and colours by cable port: lobby seat s plays cable port seat_machine[s].
                     KirbyLooks looks;
                     looks.show_names = f.settings.show_names;
@@ -1749,6 +1765,20 @@ void screen_options(Front& f) {
                 f.settings.input_delay = index ? index + 1 : 0;
                 changed = true;
             }
+            ImGui::Spacing();
+            changed |= ImGui::Checkbox(T("Copiar mi progreso online a mi partida de un jugador",
+                                         "Copy my online progress to my single-player save"),
+                                       &f.settings.copy_online_progress);
+            ImGui::TextWrapped("%s", T("Al guardar una partida online, lo guardado en tu consola reemplaza a tu partida "
+                                       "de un jugador, así al jugar solo sigues desde lo que avanzaste online. Solo pasa "
+                                       "si tu partida de un jugador sigue siendo con la que empezó esa partida; si no, el "
+                                       "progreso queda en la partida online guardada. El archivo anterior queda como "
+                                       ".before-online.bak (solo el último).",
+                                       "When an online match is saved, your console's save replaces your single-player "
+                                       "save, so playing alone continues from what you did online. This happens only if "
+                                       "your single-player save is still the one that match started from; otherwise the "
+                                       "progress stays in the saved online match. The previous file is kept as "
+                                       ".before-online.bak (only the latest one)."));
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem(T("Tu Kirby", "Your Kirby"))) {
@@ -1807,6 +1837,34 @@ void screen_options(Front& f) {
     if (back_button(T("Volver", "Back"), 140)) { f.message.clear(); f.screen = Screen::Menu; }
 }
 
+// Options > Online: how copying the last saved online match to the single-player save went, shown
+// once. The match ran in the process of the menu that started it, and the menu after a game always
+// opens in a new process (main.cpp), so the outcome arrives as one word in netplay/online-save.txt.
+void note_online_copy(Front& f) {
+    const auto file = f.dir / "netplay" / "online-save.txt";
+    std::string outcome;
+    {
+        std::ifstream in(file);
+        in >> outcome;
+    }
+    std::error_code ec;
+    std::filesystem::remove(file, ec);
+    if (outcome == "copied")
+        note(f, T("Tu progreso online se copió a tu partida de un jugador (la anterior, si había, quedó como "
+                  ".before-online.bak).",
+                  "Your online progress was copied to your single-player save (any previous one is kept as "
+                  ".before-online.bak)."));
+    else if (outcome == "kept")
+        note(f, T("Tu progreso online no se copió: tu partida de un jugador no es la que continuó esa partida "
+                  "online. Sigue en la partida online guardada.",
+                  "Your online progress was not copied: your single-player save is not the one that online match "
+                  "continued. It stays in the saved online match."), true);
+    else if (outcome == "failed")
+        note(f, T("Tu progreso online no se pudo copiar a tu partida de un jugador (detalles en netplay\\online.log).",
+                  "Your online progress could not be copied to your single-player save (details in "
+                  "netplay\\online.log)."), true);
+}
+
 }  // namespace
 
 bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options,
@@ -1824,6 +1882,7 @@ bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options
     std::snprintf(f.name, sizeof(f.name), "%s", f.settings.name.c_str());
     f.rom = load_rom_path(dir);
     f.screen = check_rom(f.rom).empty() ? Screen::Menu : Screen::Setup;
+    note_online_copy(f);
     // Under RecompLauncher the launcher installs updates; KAMO does not update itself.
     const char* launcher = SDL_getenv("RECOMPLAUNCHER");
     if (!(launcher && launcher[0] == '1')) f.updater.start(std::filesystem::exists(dir / "unins000.exe"));

@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <system_error>
 #include <vector>
+
+#include <recomp_persistence/atomic_file.h>
 
 #include "kamo_game.h"
 #include "sha1.h"
@@ -20,6 +23,19 @@ std::string trim(std::string s) {
 
 int to_int(const std::string& s, int fallback) {
     try { return std::stoi(s); } catch (...) { return fallback; }
+}
+
+// All the bytes of a file; false if it cannot be read.
+bool read_bytes(const std::filesystem::path& path, std::vector<std::uint8_t>& bytes) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return !in.bad();
+}
+
+// Replaces (or creates) a file atomically: on failure the previous file is still there.
+bool store_bytes(const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes) {
+    return recomp_atomic_file_store(utf8(path).c_str(), bytes.data(), bytes.size()) != 0;
 }
 
 }  // namespace
@@ -39,6 +55,7 @@ Settings load_settings(const std::filesystem::path& dir) {
         else if (key == "input_delay") s.input_delay = std::clamp(to_int(value, 0), 0, 10);
         else if (key == "kirby_color") s.kirby_color = value.size() == 6 ? value : "";
         else if (key == "show_names") s.show_names = value != "0";
+        else if (key == "copy_online_progress") s.copy_online_progress = value == "1";
     }
     return s;
 }
@@ -52,7 +69,8 @@ void save_settings(const std::filesystem::path& dir, const Settings& s) {
         << "volume = " << s.volume << "\n"
         << "input_delay = " << s.input_delay << "\n"
         << "kirby_color = " << s.kirby_color << "\n"
-        << "show_names = " << (s.show_names ? 1 : 0) << "\n";
+        << "show_names = " << (s.show_names ? 1 : 0) << "\n"
+        << "copy_online_progress = " << (s.copy_online_progress ? 1 : 0) << "\n";
 }
 
 std::filesystem::path load_rom_path(const std::filesystem::path& dir) {
@@ -153,6 +171,44 @@ std::filesystem::path newest_online_save(const std::filesystem::path& dir) {
         }
     }
     return newest;
+}
+
+const char* online_copy_name(OnlineCopy result) {
+    switch (result) {
+    case OnlineCopy::Unchanged: return "unchanged";
+    case OnlineCopy::Copied: return "copied";
+    case OnlineCopy::Kept: return "kept";
+    case OnlineCopy::Failed: return "failed";
+    }
+    return "?";
+}
+
+OnlineCopy copy_online_save(const std::filesystem::path& save, const std::vector<std::uint8_t>& started,
+                            const std::vector<std::uint8_t>& agreed, bool resumed, std::string& detail) {
+    if (agreed.empty()) { detail = "the agreed save could not be decoded"; return OnlineCopy::Failed; }
+    if (save.empty()) { detail = "no save file path"; return OnlineCopy::Failed; }
+    if (agreed == started) return OnlineCopy::Unchanged;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(save, ec);
+    if (ec) { detail = "cannot check the save file: " + ec.message(); return OnlineCopy::Failed; }
+    if (exists) {
+        // A file of another size cannot hold the start bytes: skip reading it.
+        const auto size = std::filesystem::file_size(save, ec);
+        if (!ec && size != started.size()) { detail = "it is not the save that match continued"; return OnlineCopy::Kept; }
+        std::vector<std::uint8_t> bytes;
+        if (!read_bytes(save, bytes)) { detail = "cannot read the save file"; return OnlineCopy::Failed; }
+        if (bytes != started) { detail = "it is not the save that match continued"; return OnlineCopy::Kept; }
+        auto backup = save;
+        backup += ".before-online.bak";
+        if (!store_bytes(backup, bytes)) { detail = "cannot write " + utf8(backup.filename()); return OnlineCopy::Failed; }
+    } else if (resumed || !std::all_of(started.begin(), started.end(), [](std::uint8_t b) { return b == 0xFF; })) {
+        // Without a file, only a new match's blank cartridge is surely this player's own.
+        detail = resumed ? "there is no save file and that match was resumed"
+                         : "there is no save file and that match did not start from a blank cartridge";
+        return OnlineCopy::Kept;
+    }
+    if (!store_bytes(save, agreed)) { detail = "cannot write the save file"; return OnlineCopy::Failed; }
+    return OnlineCopy::Copied;
 }
 
 }  // namespace kamo

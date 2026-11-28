@@ -12,7 +12,8 @@ Play
   (public, or private with a password) or join one from the list. Everyone presses "I'm ready" and the host starts the match.
 - Close the game window to save an online match. To go on later, everyone ticks
   "Continue the last saved match" in the room before the host starts.
-- Options: window size, full screen, volume, keyboard keys, online input delay.
+- Options: window size, full screen, volume, keyboard keys, online input delay, and copying
+  your online progress to your single-player save (off by default).
 
 Updates
 - KAMO checks for a new version when it opens and offers to update itself (installed copies).

@@ -3,6 +3,7 @@
 *.agb
 *.bin
 *.sav
+*.before-online.bak
 *.srm
 *.ss[0-9]
 *.state

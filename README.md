@@ -87,13 +87,17 @@ adjusts the delay by itself while you play. A number in **Options > Online** fix
 lower responds sooner, higher stutters less. Press **F** while playing online to see the
 connection (lag, delay, margin, rollback).
 
+**Your progress.** Online progress is kept in the shared match. With **Options > Online > Copy my
+online progress to my single-player save** (off by default), each saved match also writes your own
+console's save to your single-player save, if that save is still the one the match started from;
+the previous file is kept as `.before-online.bak`.
+
 **When something fails**, KAMO says what happened and what to do, with an error code, and keeps a
 log of the room and the match in `netplay\online.log` next to `KAMO.exe` (send it with a bug
 report).
 
-Everyone needs the same KAMO version and the same ROM. Online progress is kept in the shared match,
-not in each player's single-player save, and a match saved with one KAMO version can only be
-continued with that version.
+Everyone needs the same KAMO version and the same ROM, and a match saved with one KAMO version can
+only be continued with that version.
 
 How online play works is described in [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
 
