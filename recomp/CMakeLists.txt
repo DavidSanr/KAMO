@@ -26,8 +26,8 @@ if(KAMO_WITH_BIOS AND NOT EXISTS "${KAMO_BIOS_DIR}/bios_recompiled.cpp")
 endif()
 
 # Small KAMO changes to the submodules, kept as patches in recomp/patches
-# (gbarecomp-*.patch, recomp-ui-*.patch) and applied to each checkout once. A patch that
-# already applies in reverse is skipped.
+# (gbarecomp-*.patch, recomp-ui-*.patch, recomp-net-*.patch) and applied to each checkout once.
+# A patch that already applies in reverse is skipped.
 find_package(Git REQUIRED)
 function(kamo_apply_patches prefix checkout)
     file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/patches/${prefix}-*.patch")
@@ -121,6 +121,15 @@ recomp_target_launcher_ui(KAMOViewProbe CONSOLE gba)
 # The lobby backend (gbarecomp_target_netplay_launcher() would also add an engine self-test that
 # links the game executable, which CMake refuses).
 recomp_target_launcher_netplay(KAMO)
+# recomp-ui builds its 2-4 seat LAN room when recomp_net/lan_room.h exists (recomp-net-0002), and
+# the menu then asks for those seats (gbarecomp-0008). Both check with __has_include, which records
+# no dependency on a missing header: rebuild both when it appears, or an older build tree keeps a
+# backend without the LAN room and online play cannot start.
+set(KAMO_LAN_ROOM_H "${KAMO_GBARECOMP_DIR}/external/recomp-net/include/recomp_net/lan_room.h")
+if(EXISTS "${KAMO_LAN_ROOM_H}")
+    set_source_files_properties("${KAMO_RECOMP_UI_DIR}/src/netplay/recomp_netplay_host.c"
+        src/kamo_frontend.cpp PROPERTIES OBJECT_DEPENDS "${KAMO_LAN_ROOM_H}")
+endif()
 
 # recomp-ui requests C++17 for its targets and its sources rely on it (u8string returning
 # std::string); GBARecomp's runtime headers need C++20. Keep the game at C++20 and build

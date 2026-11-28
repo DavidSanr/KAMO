@@ -53,6 +53,13 @@ kept next to the executable in `kamo.ini`, `rom.cfg` and `keybinds.ini`.
 Everyone needs the same KAMO version and the same ROM; rooms of another version are shown but
 cannot be joined. The host's input delay is chosen from the slowest ping, or set in Options.
 
+**LAN / Direct IP** rooms (the button at the bottom right of Play online) need no server or
+sign-in. The host's UDP port (7777 or the next free one) carries the room and the match; PCs on
+the same network list the room (UDP broadcast on port 48777), and anyone can join by typing the
+host's address. Windows Firewall must let KAMO in on the host, and on every PC that lists rooms;
+from outside the host's network, forward
+that port to the host. See [`docs/MULTIPLAYER.md`](../docs/MULTIPLAYER.md).
+
 ### Direct IP from the command line (up to four players)
 
 Everyone uses the same session number. Player 1 hosts; the others connect to player 1:

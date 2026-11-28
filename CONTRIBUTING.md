@@ -50,8 +50,9 @@ Bump the version in `project()` of `recomp/CMakeLists.txt`, build, run the tests
 ## Changes to GBARecomp and recomp-ui
 
 Both are submodules. KAMO's few changes to them live as patches in `recomp/patches/`
-(`gbarecomp-NNNN-*.patch`, `recomp-ui-NNNN-*.patch`) and are applied to the checkouts when CMake
-configures `recomp/`.
+(`gbarecomp-NNNN-*.patch`, `recomp-ui-NNNN-*.patch`, and `recomp-net-NNNN-*.patch` for
+GBARecomp's own recomp-net submodule) and are applied to the checkouts when CMake configures
+`recomp/`.
 Keep them small, and prefer proposing the change upstream.
 
 ## Pull requests

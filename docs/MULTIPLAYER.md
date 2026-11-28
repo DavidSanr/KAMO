@@ -66,21 +66,23 @@ Online progress is not written to the players' single-player saves.
 
 ## Rooms
 
-KAMO's **Play online** screen connects, through recomp-ui's lobby backend, to the public lobby
-server `netplay.retcomm.net`:
+KAMO's **Play online** screen, through recomp-ui's lobby backend, has two kinds of room; the
+button at its bottom right switches between them:
 
-| | Public | Private |
-|---|---|---|
-| Listed in the room browser | ✅ | ❌ |
-| Password | — | ✅ |
-| Players | 2–4 | 2–4 |
+- **Internet rooms** on the public lobby server `netplay.retcomm.net` (Discord sign-in).
+- **LAN / Direct IP rooms** without a server or sign-in (below).
+
+| | Public | Private | LAN / Direct IP |
+|---|---|---|---|
+| Listed in the room browser | ✅ | ❌ | On the local network |
+| Password | — | ✅ | Optional |
+| Players | 2–4 | 2–4 | 2–4 |
 
 Inside a room, players can chat; the host is marked with a crown.
-Rooms of another KAMO version are shown but cannot be joined. Direct IP play without the
-server is available from the command line for up to four players (see
-[`recomp/README.md`](../recomp/README.md)).
+Rooms of another KAMO version are shown but cannot be joined. Direct IP play is also available
+from the command line for up to four players (see [`recomp/README.md`](../recomp/README.md)).
 
-### How the match travels
+### How an Internet room's match travels
 
 The lobby server picks the route when the host starts:
 
@@ -96,6 +98,26 @@ The lobby server picks the route when the host starts:
 The investigation behind this is in `.claude/issues/three-player-online/` (`ISSUE.md`,
 `ANALYSIS.md`), with the three-window test `test3p.ps1`.
 
+### LAN / Direct IP rooms
+
+These use recomp-ui's 2–4 seat LAN room on recomp-net's LAN room module, which KAMO carries from
+recomp-net 0.1.12 (`recomp/patches/recomp-net-0002-lan-room.patch`) and switches on with
+`gbarecomp-0008-lan-room-seats.patch`.
+
+- The host's UDP port (7777, or the next free one) carries the room and then the match; guests
+  use 7778 or the next free one. Windows Firewall on the host must let KAMO in. Players outside
+  the host's network also need that port forwarded to the host (no UPnP here).
+- PCs on the same network list the room: the host announces it by UDP broadcast on port 48777,
+  for private IPv4 addresses only. A PC only lists rooms if Windows Firewall lets KAMO receive
+  on a private network. Anyone can also type the host's address (**Join by address**,
+  port 7777 when none is given); the host's **Connection** line shows it and the PC's other
+  addresses.
+- **I'm ready** is kept when players join or leave, and when the host's **Start match** sets the
+  input delay: the room then asks every player to confirm the new settings before it starts.
+- The match takes the command line's routes: a direct pair for two players, the host's hub for
+  three or four. The delay and mode are set as in Internet rooms.
+- `kamo.ini` keeps the last choice (`lan = 0|1`) and the last address joined (`lan_host`).
+
 ## Player colours and names
 
 Each player picks a colour in **Options > Your Kirby**; in the match every PC draws that player's
@@ -110,7 +132,8 @@ Kirby in it and shows the players' names above their Kirbys.
   PCs without a desync.
 - In the room each player shares their colour as a chat line tagged `#kamo-color`, which KAMO
   hides; it is sent again whenever the player count changes, since a newcomer's chat starts
-  empty. The room's player list shows each colour.
+  empty. In LAN rooms, where a chat line is a single UDP datagram, it is also repeated 2 and 6
+  seconds later. The room's player list shows each colour.
 - Lobby seat `s` plays cable port `seat_machine[s]`. For testing several windows on one PC,
   `KAMO_KIRBY_COLOR=RRGGBB` gives one window its own colour.
 
@@ -128,3 +151,5 @@ Kirby in it and shows the players' names above their Kirbys.
   `host_relay_unproven` when a guest cannot reach the host.
 - For testing several windows on one PC, `KAMO_LOCAL_PEER=1` makes guests dial the host on
   `127.0.0.1` (a router may not loop a PC's own public address back to it).
+- `KAMO_LAN_TEST=1` opens **Play online** on LAN / Direct IP rooms and gives each window its own
+  name (`LAN-<n>`, never saved), to try a LAN room with several windows on one PC.

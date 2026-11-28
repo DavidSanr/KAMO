@@ -40,6 +40,7 @@ reproduced by the GBARecomp runtime.
 | Single player | ✅ Playable |
 | Online co-op, 2 players (public and private rooms) | ✅ Tested between two PCs |
 | Online co-op, 3–4 players | 🧪 Testing: the host's UDP port must be reachable (UPnP or forwarded) |
+| LAN / Direct IP rooms, 2–4 players, no sign-in | 🧪 Testing: not yet played in a real match |
 | Continue an online match | ✅ |
 | Installer and automatic updates | ✅ |
 | Coverage of every level, boss and sub-game in multiplayer | 🔨 In progress |
@@ -79,6 +80,12 @@ path, saves and sign-in stay as they are. It also works from
 In the room, players can **chat**, the host wears a **crown**, and a **Connection** line says
 whether the host's port is open and which players reach it.
 
+**LAN / Direct IP.** The button at the bottom right of **Play online** switches to rooms without
+the lobby server or a sign-in, for two to four players. Rooms on your network are listed; friends
+elsewhere type the host's address under **Join by address**, and the host forwards UDP port 7777
+on the router. Windows Firewall on the host must let KAMO in, and on each PC that should list
+LAN rooms; otherwise type the host's address.
+
 **Your Kirby.** Pick your Kirby's colour in **Options > Your Kirby**: every player in the match sees
 your Kirby in it, with your name above it (names can be turned off there).
 
@@ -106,7 +113,7 @@ generated from it is committed.
 
 | Path | Contents |
 |---|---|
-| `recomp/` | The game host and KAMO's menu, the game configuration (`game.toml`), KAMO's patches to GBARecomp and recomp-ui, installer and package files |
+| `recomp/` | The game host and KAMO's menu, the game configuration (`game.toml`), KAMO's patches to GBARecomp, its recomp-net and recomp-ui, installer and package files |
 | `external/gbarecomp` | GBARecomp: recompiler and runtime (submodule) |
 | `external/recomp-ui` | recomp-ui: online lobby backend, in-game menu, Dear ImGui (submodule) |
 | `tools/` | Build script with a RAM watchdog, the test suite and the packaging script |
@@ -124,7 +131,8 @@ generated from the ROM, or screenshots of the game.
   Noncommercial License 1.0.0, with its components
   [arm-recomp-core](https://github.com/mstan/arm-recomp-core),
   [recomp-net](https://github.com/RetroPortingToolKit/recomp-net) and
-  [rbengine](https://github.com/RetroPortingToolKit/rbengine) (MIT).
+  [rbengine](https://github.com/RetroPortingToolKit/rbengine) (MIT). KAMO also carries
+  recomp-net 0.1.12's LAN room module, unchanged (`recomp/patches/recomp-net-0002-lan-room.patch`).
 - [recomp-ui](https://github.com/mstan/recomp-ui) (MIT): the online lobby, the in-game menu and its
   copy of [Dear ImGui](https://github.com/ocornut/imgui) (MIT), used for KAMO's menu.
 - [Inno Setup](https://jrsoftware.org/isinfo.php): builds the installer.

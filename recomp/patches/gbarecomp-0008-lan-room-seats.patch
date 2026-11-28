@@ -1,0 +1,26 @@
+diff --git a/src/runtime/launcher_netplay_seam.h b/src/runtime/launcher_netplay_seam.h
+index 15b20e6..8dd690f 100644
+--- a/src/runtime/launcher_netplay_seam.h
++++ b/src/runtime/launcher_netplay_seam.h
+@@ -45,13 +45,20 @@ inline void configure_netplay(RecompLauncherCGameInfo& gi,const gbarecomp::RunOp
+         hooks.default_lobby_name="GBA Multiplayer"; hooks.max_players=2;
+ #if defined(RECOMP_NETPLAY_HOST_HAS_NETPLAY_MAX_PLAYERS)
+         // This title's online seats: the game's cable capability. max_players
+-        // stays the engine-wide ceiling; LAN/direct rooms stay two seats.
++        // stays the engine-wide ceiling.
+         hooks.netplay_max_players=static_cast<int>(opts.netplay->max_players);
+ #endif
+ #if defined(RECOMP_NETPLAY_HOST_HAS_DELAY_SYNC_FROM_PLAYERS)
+         // Three or four cable consoles start in delay-sync; two keep rollback.
+         hooks.netplay_delay_sync_from_players=opts.netplay->max_players>2 ? 3 : 0;
+ #endif
++#if defined(RECOMP_NETPLAY_HOST_HAS_LAN_MAX_PLAYERS) && defined(__has_include)
++#if __has_include("recomp_net/lan_room.h")
++        // KAMO: LAN / Direct IP rooms seat the same consoles through recomp-net's
++        // revisioned 2-4 seat LAN room (recomp-ui refuses the field without it).
++        hooks.lan_max_players=static_cast<int>(opts.netplay->max_players);
++#endif
++#endif
+ #if defined(RECOMP_LAUNCHER_HAS_SESSION_VARIANT)
+         state.variants.clear();
+         if (opts.netplay->supported_media & (1u<<static_cast<unsigned>(gbarecomp::GbaLinkMedium::Cable)))

@@ -1,6 +1,6 @@
 // KAMO's menu window: first-run ROM setup, Play alone, Play online (rooms on the public lobby
-// server through recomp-ui's lobby backend), Options and automatic updates. Drawn with the
-// Dear ImGui copy that recomp-ui already builds into KAMO.
+// server, or LAN / Direct IP rooms without it, through recomp-ui's lobby backend), Options and
+// automatic updates. Drawn with the Dear ImGui copy that recomp-ui already builds into KAMO.
 
 #include "kamo_frontend.h"
 
@@ -241,17 +241,20 @@ bool soft_button(const char* label, float width = 0) {
     return pressed;
 }
 
+// The plate of a bottom button: one height for every bottom button; wide enough for its label.
+constexpr float kBackH = 41, kBackFont = 18;
+float back_plate_width(const char* label) {
+    ImFont* f = g_big_font ? g_big_font : ImGui::GetFont();
+    const float text_w = f->CalcTextSizeA(kBackFont, FLT_MAX, 0, label).x;
+    return std::floor(std::max(kBackH * 586 / 131, text_w + 70));
+}
+
 // "Back" and "Leave room" at the bottom left: a small plate with the menu art.
 bool back_button(const char* label, float width) {
     if (!g_plate) return soft_button(label, width);
-    // One height for every bottom button; wide enough for its label.
-    (void)width;
-    constexpr float h = 41, font = 18;
-    ImFont* f = g_big_font ? g_big_font : ImGui::GetFont();
-    const float text_w = f->CalcTextSizeA(font, FLT_MAX, 0, label).x;
-    const ImVec2 size(std::floor(std::max(h * 586 / 131, text_w + 70)), h);
     ImGui::PushID(label);
-    const bool pressed = plate_button("##back", label, ImGui::GetCursorScreenPos(), size, font, true);
+    const bool pressed = plate_button("##back", label, ImGui::GetCursorScreenPos(),
+                                      ImVec2(back_plate_width(label), kBackH), kBackFont, true);
     ImGui::PopID();
     return pressed;
 }
@@ -308,6 +311,16 @@ int free_udp_port(int preferred) {
     WSACleanup();
 #endif
     return preferred;
+}
+
+// A private (RFC1918) IPv4 address: the only kind recomp-net's LAN discovery announces.
+bool is_private_ipv4(const std::string& ip) {
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    char extra = 0;
+    if (std::sscanf(ip.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &extra) != 4 || a > 255 || b > 255 || c > 255 ||
+        d > 255)
+        return false;
+    return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
 }
 
 // The input delay a match starts with (frames), from the host's round trips to its guests.
@@ -387,7 +400,18 @@ struct Front {
     std::map<std::string, std::uint32_t> kirby_colors;  // the room's colours, by display name
     int color_sent_count = -1;                          // player count when ours was last sent
     std::uint32_t color_sent = 0;
+    int color_repeats = 0;      // LAN rooms: repeats of ours still due, the next at color_repeat_at
+    Uint32 color_repeat_at = 0;
+    std::string kirby_override; // KAMO_KIRBY_COLOR ("original" or RRGGBB); never saved
     std::uint32_t chat_seen = 0;   // seq of the newest chat line shown, to scroll to new ones
+
+    // LAN / Direct IP rooms (no lobby server, no sign-in)
+    bool lan = false;           // Play online lists LAN rooms, not Internet rooms
+    bool lan_ready = false;     // "I'm ready" in a LAN room, announced through the launch gate
+    char lan_host[64] = {};     // Join by address: ip[:port]
+    char lan_password[64] = {};
+    std::string lan_endpoint;   // the room's address: where this PC hosts it, or the host's
+    std::vector<std::string> lan_addresses;  // this PC's addresses when it created the room
 };
 
 void note(Front& f, std::string text, bool bad = false) { f.message = std::move(text); f.message_bad = bad; }
@@ -765,7 +789,10 @@ void leave_room(Front& f) {
     f.logged_count = -1;
     f.kirby_colors.clear();
     f.color_sent_count = -1;
+    f.color_repeats = 0;
     f.relay_seen.clear();
+    f.lan_ready = false;
+    f.lan_endpoint.clear();
 }
 
 // ---- main menu --------------------------------------------------------------------------
@@ -999,17 +1026,36 @@ std::string explain_lobby_error(const char* e) {
     if (is("version_mismatch") || is("game_version"))
         return T("Alguien tiene otra versión de KAMO. Todos deben usar la misma.",
                  "Someone has another KAMO version. Everyone needs the same one.");
+    // LAN / Direct IP rooms
+    if (is("host_left")) return T("El anfitrión cerró la sala.", "The host closed the room.");
+    if (is("kicked")) return T("El anfitrión te sacó de la sala.", "The host removed you from the room.");
+    if (is("lan_room_timeout"))
+        return T("Sin respuesta durante 10 segundos. Comprueba la dirección y el puerto del anfitrión, que la "
+                 "sala siga abierta y que el Firewall de Windows del anfitrión deje pasar a KAMO.",
+                 "No answer for 10 seconds. Check the host's address and port, that the room is still open, "
+                 "and that Windows Firewall on the host lets KAMO in.");
+    if (is("lan_room_failed"))
+        return T("La sala LAN no respondió como se esperaba: puede que ya haya empezado o cerrado, o que la "
+                 "dirección no sea correcta.",
+                 "The LAN room did not answer as expected: it may have started or closed, or the address "
+                 "is wrong.");
+    if (is("peer_not_ready"))
+        return T("Un jugador no confirmó a tiempo. Pulsa Empezar partida otra vez.",
+                 "A player did not confirm in time. Press Start match again.");
     return std::string(T("El servidor respondió: ", "The server answered: ")) + e;
 }
 
-void lobby_error(Front& f) {
-    if (!f.np->last_error) return;
+// Shows the backend's pending error, if any, and returns its code ("" when none).
+std::string lobby_error(Front& f) {
+    if (!f.np->last_error) return {};
     const char* e = f.np->last_error(f.np->ctx);
-    if (!e || !e[0]) return;
+    if (!e || !e[0]) return {};
+    const std::string code = e;  // the clear below empties e
     online_log("lobby error: %s", e);
     note(f, explain_lobby_error(e) + "\n" + T("(código: ", "(code: ") + e +
                 T(" · detalles en netplay\\online.log)", " · details in netplay\\online.log)"), true);
     if (f.np->clear_last_error) f.np->clear_last_error(f.np->ctx);
+    return code;
 }
 
 // The lobby server only seats players signed in with Discord (once per PC; the key is kept
@@ -1046,45 +1092,179 @@ bool sign_in_card(Front& f) {
     return false;
 }
 
-// Developer switch: KAMO_LAN_TEST=1 hosts and lists rooms on this network only (two seats, no
-// lobby server, no sign-in), to try the room flow with two windows on one PC.
+// Developer switch: KAMO_LAN_TEST=1 opens Play online on LAN / Direct IP rooms and gives this
+// window its own name (LAN-<n>, never saved), to try the room flow with several windows on one PC.
 bool lan_test() {
     static const bool on = [] { const char* e = SDL_getenv("KAMO_LAN_TEST"); return e && e[0] == '1'; }();
     return on;
 }
 
+// ---- LAN / Direct IP rooms ------------------------------------------------------------------
+// recomp-ui's 2-4 seat LAN room over recomp-net (patches recomp-net-0002-lan-room.patch and
+// gbarecomp-0008-lan-room-seats.patch): no lobby server and no sign-in. The host's UDP port
+// (7777 or the next free one) carries the room and then the match. Other PCs on the network
+// hear the room by UDP broadcast; anyone can also join by typing the host's address.
+bool is_lan_row(const char* lobby_id) {
+    return std::strncmp(lobby_id, "lr4:", 4) == 0 || std::strncmp(lobby_id, "lan:", 4) == 0;
+}
+
+// This PC's IPv4 addresses: the default route's first, loopback last (recomp-net's order).
+std::vector<std::string> local_addresses(const Front& f) {
+    std::vector<std::string> out;
+    for (int i = 0; f.np->local_address_get; ++i) {
+        RecompLauncherCNetplayLocalAddress a{};
+        if (!f.np->local_address_get(f.np->ctx, i, &a) || !a.address[0]) break;
+        out.push_back(a.address);
+    }
+    return out;
+}
+
+// The address a LAN room is announced with: the first private one (a VPN can own the default
+// route), else the first one, else loopback (then only this PC can join).
+std::string lan_address(const std::vector<std::string>& addresses) {
+    for (const auto& a : addresses)
+        if (is_private_ipv4(a)) return a;
+    return addresses.empty() ? "127.0.0.1" : addresses[0];
+}
+
+// The errors that end a LAN room: it keeps reporting them, so the player goes back to the list.
+bool lan_room_over(const std::string& code) {
+    for (const char* over : {"host_left", "kicked", "lan_room_timeout", "lan_room_failed", "bad_password",
+                             "lobby_full", "version_mismatch"})
+        if (code == over) return true;
+    return false;
+}
+
+// Bottom right of Play online: Internet rooms or LAN / Direct IP rooms. Play online opens on the
+// last choice (kamo.ini `lan`).
+void mode_switch(Front& f) {
+    const char* label = f.lan ? T("Salas por internet", "Internet rooms") : T("LAN / IP directa", "LAN / Direct IP");
+    const float w = g_plate ? back_plate_width(label)
+                            : ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
+    ImGui::SetCursorPos(ImVec2(ImGui::GetWindowWidth() - 28 - w, ImGui::GetWindowHeight() - 62));
+    if (!back_button(label, w)) return;
+    f.lan = !f.lan;
+    f.settings.lan = f.lan;
+    save_settings(f.dir, f.settings);
+    f.message.clear();
+    f.next_list = 0;
+}
+
+// Right before a LAN room is created or joined. The room reads the player's name from the backend
+// then (signed in, the backend's pump puts the Discord handle back afterwards), and an error an
+// earlier LAN room left pending must not end the new one.
+void prepare_lan_room(Front& f) {
+    if (!f.lan) return;
+    if (f.np->clear_last_error) f.np->clear_last_error(f.np->ctx);
+    if (f.name[0]) f.np->set_player_name(f.np->ctx, f.name);
+}
+
+// A room joined from the list: its title and, for a LAN room, the host's address.
+void joined_row(Front& f, const RecompLauncherCNetplayLobby& row) {
+    f.room_title = row.name;
+    f.lan_ready = false;
+    if (!is_lan_row(row.lobby_id)) return;
+    f.lan_endpoint = row.lobby_id + 4;
+    f.message.clear();
+    online_log("LAN room: joining the host at %s", short_endpoint(f.lan_endpoint).c_str());
+}
+
+// Join by address: "ip[:port]", port 7777 when none is given.
+void join_by_address(Front& f) {
+    std::string address = f.lan_host;
+    address.erase(0, address.find_first_not_of(" \t"));
+    address.erase(address.find_last_not_of(" \t") + 1);
+    if (address.empty()) return;
+    if (address.find(':') == std::string::npos) address += ":7777";
+    char bind[64];
+    std::snprintf(bind, sizeof(bind), "0.0.0.0:%d", free_udp_port(7778));
+    f.lan_ready = false;
+    prepare_lan_room(f);
+    if (f.np->join(f.np->ctx, ("lr4:" + address).c_str(), f.lan_password, bind) != 0) {
+        note(f, T("No se pudo entrar en la sala.", "Could not join the room."), true);
+        return;
+    }
+    f.room_title = f.lan_endpoint = address;  // the room's name replaces it once the room is heard
+    f.lan_password[0] = '\0';  // a later room by address may have none
+    f.message.clear();
+    std::snprintf(f.lan_host, sizeof(f.lan_host), "%s", address.c_str());
+    f.settings.lan_host = address;
+    save_settings(f.dir, f.settings);
+    online_log("LAN room: joining the host at %s", short_endpoint(address).c_str());
+}
+
+// The Connection line of a LAN room. The host: the address to share, the PC's other addresses
+// (VPN, a second network) and the port to forward; a guest: the host it reached.
+std::string lan_connection_status(const Front& f, bool host) {
+    if (!host) return std::string(T("conectado al anfitrión en ", "connected to the host at ")) + f.lan_endpoint + ".";
+    const auto colon = f.lan_endpoint.rfind(':');
+    const std::string ip = f.lan_endpoint.substr(0, colon);
+    const std::string port = colon == std::string::npos ? "?" : f.lan_endpoint.substr(colon + 1);
+    std::string others;
+    for (const auto& a : f.lan_addresses)
+        if (a != ip && a != "127.0.0.1") others += (others.empty() ? "" : ", ") + a;
+    std::string s = is_private_ipv4(ip)
+                        ? T("los demás entran desde la lista LAN o con tu dirección ",
+                            "others join from the LAN list or with your address ")
+                        : T("esta sala no se anuncia en la red local (no hay dirección privada); los demás entran "
+                            "con tu dirección ",
+                            "this room is not announced on the LAN (no private address); others join with your "
+                            "address ");
+    s += f.lan_endpoint;
+    if (!others.empty())
+        s += std::string(T(" (otras direcciones de este PC: ", " (this PC's other addresses: ")) + others + ")";
+    s += T(". El Firewall de Windows debe dejar entrar a KAMO; para jugadores fuera de tu red, redirige además "
+           "el puerto UDP ",
+           ". Windows Firewall must let KAMO in; for players outside your network, also forward UDP port ");
+    s += port;
+    s += T(" a este PC en tu router.", " to this PC on your router.");
+    return s;
+}
+
 void screen_online(Front& f) {
     if (!ensure_lobby(f)) return;
     const auto* np = f.np;
-    heading(T("Jugar online", "Play online"));
-    if (lan_test()) {
-        if (!f.name[0]) std::snprintf(f.name, sizeof(f.name), "LAN-%u", unsigned(SDL_GetTicks() % 1000));
-        np->set_player_name(np->ctx, f.name);
-    } else if (!sign_in_card(f)) {
+    heading(f.lan ? T("Jugar en LAN", "Play on LAN") : T("Jugar online", "Play online"));
+    // Signing in is for the lobby server only.
+    if (!f.lan && !sign_in_card(f)) {
+        mode_switch(f);
         return;
     }
-    if (np->account_handle) {
+    const bool signed_in = np->account_state && np->account_state(np->ctx) == RECOMP_LAUNCHER_ACCOUNT_SIGNED_IN;
+    if (lan_test()) {
+        if (!f.name[0]) std::snprintf(f.name, sizeof(f.name), "LAN-%u", unsigned(SDL_GetTicks() % 1000));
+    } else if (np->account_handle) {
         const char* handle = np->account_handle(np->ctx);
         if (handle && handle[0]) std::snprintf(f.name, sizeof(f.name), "%s", handle);
     }
-    const bool online = lan_test() || np->connected(np->ctx);
+    const bool online = f.lan || np->connected(np->ctx);
     if (!online && !(np->connecting && np->connecting(np->ctx)) && SDL_GetTicks() >= f.next_list) {
         np->connect(np->ctx);
         f.next_list = SDL_GetTicks() + 3000;
     }
     if (np->in_lobby(np->ctx)) { f.screen = Screen::Room; return; }
-    if (online && SDL_GetTicks() >= f.next_list) {
+    if (!f.lan && online && SDL_GetTicks() >= f.next_list) {
         np->request_list(np->ctx);
         f.next_list = SDL_GetTicks() + 2000;
     }
     lobby_error(f);
 
     ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s %s", T("Jugando como", "Playing as"), f.name);
-    ImGui::SameLine();
-    if (np->account_sign_out && soft_button(T("Cerrar sesión", "Sign out"))) {
-        np->account_sign_out(np->ctx);
-        return;
+    if (f.lan && !signed_in && !lan_test()) {  // no account on LAN: the name is typed here (kamo.ini)
+        ImGui::TextUnformatted(T("Jugando como", "Playing as"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::InputTextWithHint("##name", T("Tu nombre", "Your name"), f.name, sizeof(f.name))) {
+            f.settings.name = f.name;
+            save_settings(f.dir, f.settings);
+        }
+    } else {
+        ImGui::Text("%s %s", T("Jugando como", "Playing as"), f.name);
+        ImGui::SameLine();
+        if ((!f.lan || signed_in) && np->account_sign_out && soft_button(T("Cerrar sesión", "Sign out"))) {
+            np->account_sign_out(np->ctx);
+            return;
+        }
     }
     const bool named = f.name[0] != '\0';
     bool create_pressed;
@@ -1105,7 +1285,14 @@ void screen_online(Front& f) {
     }
     ImGui::Spacing();
 
-    ImGui::BeginChild("rooms", ImVec2(0, ImGui::GetContentRegionAvail().y - 70));
+    // LAN mode: a row under the list to join by address, and room for the longer notes.
+    float below = 0;
+    if (f.lan) {
+        below = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+        if (!f.message.empty())
+            below += ImGui::CalcTextSize(f.message.c_str(), nullptr, false, 620).y + ImGui::GetStyle().ItemSpacing.y;
+    }
+    ImGui::BeginChild("rooms", ImVec2(0, ImGui::GetContentRegionAvail().y - 70 - below));
     if (!online) {
         ImGui::Dummy(ImVec2(0, 60));
         centered_text(T("Conectando con el servidor...", "Connecting to the server..."), kSoftInk);
@@ -1121,6 +1308,7 @@ void screen_online(Front& f) {
                 RecompLauncherCNetplayLobby row{};
                 if (!np->list_get(np->ctx, i, &row)) continue;
                 if (f.options->netplay && row.game_name != f.options->netplay->program_id) continue;
+                if (is_lan_row(row.lobby_id) != f.lan) continue;  // each kind of room in its own list
                 const bool same_version = f.lobby_version == row.game_version;
                 ++shown;
                 ImGui::PushID(i);
@@ -1146,9 +1334,10 @@ void screen_online(Front& f) {
                     else {
                         char bind[64];
                         std::snprintf(bind, sizeof(bind), "0.0.0.0:%d", free_udp_port(7778));
+                        prepare_lan_room(f);
                         if (np->join(np->ctx, row.lobby_id, "", bind) != 0)
                             note(f, T("No se pudo entrar en la sala.", "Could not join the room."), true);
-                        else f.room_title = row.name;
+                        else joined_row(f, row);
                     }
                 }
                 if (ImGui::BeginPopupModal("password", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -1159,9 +1348,10 @@ void screen_online(Front& f) {
                     if (button(T("Entrar", "Join"), 150)) {
                         char bind[64];
                         std::snprintf(bind, sizeof(bind), "0.0.0.0:%d", free_udp_port(7778));
+                        prepare_lan_room(f);
                         if (np->join(np->ctx, f.joining_id.c_str(), f.join_password, bind) != 0)
                             note(f, T("No se pudo entrar en la sala.", "Could not join the room."), true);
-                        else f.room_title = row.name;
+                        else joined_row(f, row);
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
@@ -1174,20 +1364,40 @@ void screen_online(Front& f) {
         }
         if (!shown) {
             ImGui::Dummy(ImVec2(0, 40));
-            centered_text(T("No hay salas abiertas ahora mismo. ¡Crea una e invita a tus amigos!",
-                            "No rooms are open right now. Create one and invite your friends!"), kSoftInk);
+            if (f.lan)
+                centered_text(T("No hay salas en tu red ahora mismo. Crea una, o entra en la de un amigo con su "
+                                "dirección aquí abajo. (Si sabes que hay una, revisa el Firewall de Windows.)",
+                                "No rooms on your network right now. Create one, or join a friend's room by its "
+                                "address below. (If you know one is open, check Windows Firewall.)"), kSoftInk);
+            else
+                centered_text(T("No hay salas abiertas ahora mismo. ¡Crea una e invita a tus amigos!",
+                                "No rooms are open right now. Create one and invite your friends!"), kSoftInk);
         }
     }
     ImGui::EndChild();
     panel_border();
+    if (f.lan) {  // a room the broadcast does not reach: another network, a VPN, over the internet
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(T("Entrar por dirección:", "Join by address:"));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(210);
+        ImGui::InputTextWithHint("##address", "192.168.1.20:7777", f.lan_host, sizeof(f.lan_host));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(170);
+        ImGui::InputTextWithHint("##lanpw", T("Contraseña, si tiene", "Password, if any"), f.lan_password,
+                                 sizeof(f.lan_password), ImGuiInputTextFlags_Password);
+        ImGui::SameLine();
+        if (button(T("Unirme", "Join"), 130, named && f.lan_host[0])) join_by_address(f);
+    }
     draw_message(f);
     ImGui::SetCursorPos(ImVec2(28, ImGui::GetWindowHeight() - 62));
     if (back_button(T("Volver", "Back"), 140)) { f.message.clear(); f.screen = Screen::Menu; }
+    mode_switch(f);
 }
 
 void screen_create(Front& f) {
     const auto* np = f.np;
-    heading(T("Crear una sala", "Create a room"));
+    heading(f.lan ? T("Crear una sala LAN", "Create a LAN room") : T("Crear una sala", "Create a room"));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + center_x(560));
     ImGui::BeginChild("form", ImVec2(560, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::TextUnformatted(T("Nombre de la sala", "Room name"));
@@ -1195,7 +1405,10 @@ void screen_create(Front& f) {
     ImGui::InputText("##room", f.room_name, sizeof(f.room_name));
     ImGui::Spacing();
     ImGui::TextUnformatted(T("Jugadores", "Players"));
-    for (int n = 2; n <= 4; ++n) {
+    // A LAN room offers the seats of the backend's LAN room.
+    const int seats = f.lan && np->create_max_slots ? std::clamp(np->create_max_slots(np->ctx, 1), 2, 4) : 4;
+    f.room_players = std::min(f.room_players, seats);
+    for (int n = 2; n <= seats; ++n) {
         if (n > 2) ImGui::SameLine();
         char label[8];
         std::snprintf(label, sizeof(label), "%d", n);
@@ -1214,15 +1427,26 @@ void screen_create(Front& f) {
     ImGui::Spacing();
     const bool ok = f.room_name[0] && (!f.room_private || f.password[0]);
     if (big_button(T("Crear", "Create"), 340, ok)) {
+        // A LAN room is announced with one of this PC's addresses (lan_address).
+        if (f.lan) f.lan_addresses = local_addresses(f);
         char endpoint[64];
-        std::snprintf(endpoint, sizeof(endpoint), "%s:%d", lan_test() ? "127.0.0.1" : "0.0.0.0", free_udp_port(7777));
+        std::snprintf(endpoint, sizeof(endpoint), "%s:%d", f.lan ? lan_address(f.lan_addresses).c_str() : "0.0.0.0",
+                      free_udp_port(7777));
         RecompLauncherCSettings settings{};
+        prepare_lan_room(f);
         if (np->create(np->ctx, f.room_name, endpoint, f.room_private ? f.password : "", &settings,
-                       lan_test() ? 1 : 0, lan_test() ? 2 : f.room_players) != 0) {
+                       f.lan ? 1 : 0, f.room_players) != 0) {
+            // A LAN room that could not open leaves its error pending; the list would show it later.
+            if (f.lan && np->clear_last_error) np->clear_last_error(np->ctx);
             note(f, T("No se pudo crear la sala. Inténtalo otra vez.", "Could not create the room. Try again."), true);
         } else {
             f.room_title = f.room_name;
             f.create_sent = true;
+            f.lan_ready = false;
+            if (f.lan) {
+                f.lan_endpoint = endpoint;
+                online_log("LAN room: hosting at %s for %d players", short_endpoint(endpoint).c_str(), f.room_players);
+            }
             f.message.clear();
             f.screen = Screen::Room;
         }
@@ -1275,7 +1499,8 @@ void crown(float px = 2, float line_h = 0) {
 // ---- Kirby colours --------------------------------------------------------------------------
 // Each player's Kirby colour travels to the room as a tagged chat line (KAMO hides them). Every
 // player sends theirs on entering and again whenever the player count changes, since a player
-// who joins later starts with an empty chat ring.
+// who joins later starts with an empty chat ring. A LAN room's chat line is one UDP datagram
+// that nobody re-sends, so there each colour line goes out twice more, 2 and 6 seconds later.
 constexpr const char* kColorTag = "#kamo-color ";
 
 struct ColorChoice { const char* es; const char* en; std::uint32_t rgb; };
@@ -1297,10 +1522,25 @@ void read_room_colors(Front& f) {
     }
 }
 
-void share_my_color(Front& f, int count) {
+// This player's colour: KAMO_KIRBY_COLOR when set, else Options > Your Kirby.
+std::uint32_t my_kirby_color(const Front& f) {
+    return parse_kirby_color(f.kirby_override.empty() ? f.settings.kirby_color : f.kirby_override);
+}
+
+void share_my_color(Front& f, int count, bool lan_room) {
     const auto* np = f.np;
-    const std::uint32_t mine = parse_kirby_color(f.settings.kirby_color);
-    if (!np->chat_send || (count == f.color_sent_count && mine == f.color_sent)) return;
+    const std::uint32_t mine = my_kirby_color(f);
+    if (!np->chat_send) return;
+    const Uint32 now = SDL_GetTicks();
+    if (count != f.color_sent_count || mine != f.color_sent) {
+        f.color_repeats = lan_room && count >= 2 ? 2 : 0;
+        f.color_repeat_at = now + 2000;
+    } else if (f.color_repeats > 0 && now >= f.color_repeat_at) {
+        --f.color_repeats;
+        f.color_repeat_at = now + 4000;
+    } else {
+        return;
+    }
     f.color_sent_count = count;
     f.color_sent = mine;
     np->chat_send(np->ctx, (std::string(kColorTag) + kirby_color_text(mine)).c_str());
@@ -1440,7 +1680,18 @@ std::string connection_status(Front& f, bool& problem) {
 
 void screen_room(Front& f) {
     const auto* np = f.np;
-    lobby_error(f);
+    const std::string error = lobby_error(f);
+    const bool lan_room = recomp_netplay_host_in_lan() != 0;
+    if (lan_room && lan_room_over(error)) {  // the note says why
+        if (error == "lan_room_timeout" && np->is_host(np->ctx))  // a guest never confirmed the start
+            note(f, T("Un jugador no respondió al empezar la partida y la sala se cerró. Créala otra vez.\n"
+                      "(código: lan_room_timeout)",
+                      "A player did not answer the start in time, so the room closed. Create it again.\n"
+                      "(code: lan_room_timeout)"), true);
+        leave_room(f);
+        f.screen = Screen::Online;
+        return;
+    }
     if (!np->in_lobby(np->ctx)) {
         // Joining takes a moment; a room that closed sends the player back to the list.
         if (!f.waiting_since) f.waiting_since = SDL_GetTicks();
@@ -1457,7 +1708,10 @@ void screen_room(Front& f) {
     }
     f.create_sent = false;
     f.waiting_since = 0;
-    share_my_color(f, np->member_count(np->ctx));
+    // A LAN room clears every ready flag when its roster or settings change (a join, the delay set
+    // at Start); the launch gate announces "I'm ready" again after each change.
+    if (lan_room && np->local_launch_gate_set) np->local_launch_gate_set(np->ctx, f.lan_ready ? 1 : 0);
+    share_my_color(f, np->member_count(np->ctx), lan_room);
     read_room_colors(f);
     if (np->launch_pending(np->ctx)) {
         RecompLauncherCNetplayLaunch launch{};
@@ -1472,8 +1726,9 @@ void screen_room(Front& f) {
                 // Developer switch: KAMO_LOCAL_PEER=1 runs several windows of one PC as separate
                 // players. Guests dial the host on 127.0.0.1 (the lobby hands out the public
                 // address, which needs NAT hairpinning) from a port of their own (guests on one
-                // PC would otherwise all pick the same free port when they joined).
-                if (const char* lp = SDL_getenv("KAMO_LOCAL_PEER"); lp && lp[0] == '1') {
+                // PC would otherwise all pick the same free port when they joined). LAN rooms
+                // need neither: guests dial the address they joined, from the port they joined from.
+                if (const char* lp = SDL_getenv("KAMO_LOCAL_PEER"); !lan_room && lp && lp[0] == '1') {
                     auto& n = *f.options->netplay;
                     if (!n.peer_endpoint.empty() && n.local_seat != 0) {
                         n.peer_endpoint = "127.0.0.1" + n.peer_endpoint.substr(n.peer_endpoint.rfind(':'));
@@ -1493,8 +1748,10 @@ void screen_room(Front& f) {
                         if (!np->member_get(np->ctx, s, &m) || m.is_spectator) continue;
                         const unsigned port = n.seat_machine[s];
                         if (port >= unsigned(kKirbyPorts)) continue;
+                        // A LAN room has closed its socket by now and marks no member as local.
+                        const bool local = m.is_local || (lan_room && unsigned(s) == n.local_seat);
                         looks.names[port] = std::string(m.display_name).substr(0, 16);
-                        if (m.is_local) looks.colors[port] = parse_kirby_color(f.settings.kirby_color);
+                        if (local) looks.colors[port] = my_kirby_color(f);
                         else if (const auto it = f.kirby_colors.find(m.display_name); it != f.kirby_colors.end())
                             looks.colors[port] = it->second;
                         summary += " P" + std::to_string(port + 1) + "=" + m.display_name + "/" + kirby_color_text(looks.colors[port]);
@@ -1514,12 +1771,39 @@ void screen_room(Front& f) {
                 online_log("launch refused by KAMO: %s", e.what());
                 note(f, std::string(T("No se pudo empezar la partida: ", "The match could not start: ")) + e.what() +
                             T(" (detalles en netplay\\online.log)", " (details in netplay\\online.log)"), true);
+                if (lan_room) {  // the room keeps handing out the same launch: leave it, keep the note
+                    leave_room(f);
+                    f.screen = Screen::Online;
+                    return;
+                }
             }
         }
     }
 
     const bool host = np->is_host(np->ctx) != 0;
     const int count = np->member_count(np->ctx);
+    if (lan_room && !host && count == 0) {  // joined; the host has not answered yet (10 s at most)
+        heading(f.room_title.c_str());
+        centered_text((std::string(T("Contactando con el anfitrión en ", "Reaching the host at ")) + f.lan_endpoint +
+                       "...").c_str(), kSoftInk);
+        draw_message(f);
+        ImGui::SetCursorPos(ImVec2(28, ImGui::GetWindowHeight() - 62));
+        if (back_button(T("Cancelar", "Cancel"), 140)) {
+            leave_room(f);
+            f.message.clear();
+            f.screen = Screen::Online;
+        }
+        return;
+    }
+    if (lan_room && !host && f.room_title == f.lan_endpoint) {  // joined by address: the name once heard
+        for (int i = 0, n = np->list_count(np->ctx); i < n; ++i) {
+            RecompLauncherCNetplayLobby row{};
+            if (np->list_get(np->ctx, i, &row) && is_lan_row(row.lobby_id) && f.lan_endpoint == row.lobby_id + 4) {
+                f.room_title = row.name;
+                break;
+            }
+        }
+    }
     const int max = np->lobby_max_slots ? np->lobby_max_slots(np->ctx) : 4;
     if (!f.logged_in_room) {
         f.logged_in_room = true;
@@ -1570,7 +1854,7 @@ void screen_room(Front& f) {
             }
             {
                 std::uint32_t color = kOriginalColor;
-                if (m.is_local) color = parse_kirby_color(f.settings.kirby_color);
+                if (m.is_local) color = my_kirby_color(f);
                 else if (const auto it = f.kirby_colors.find(m.display_name); it != f.kirby_colors.end()) color = it->second;
                 if (color != kOriginalColor) { color_swatch(color); ImGui::SameLine(0, 6); }
             }
@@ -1594,11 +1878,12 @@ void screen_room(Front& f) {
     }
 
     // The route the match will take: whether the host's port is open and which guests reach it.
+    // In a LAN room: the address to share (its addresses are logged once, shortened, at create/join).
     {
         bool problem = false;
-        const std::string status = connection_status(f, problem);
+        const std::string status = lan_room ? lan_connection_status(f, host) : connection_status(f, problem);
         if (!status.empty()) {
-            if (f.relay_seen != status) { f.relay_seen = status; online_log("connection: %s", status.c_str()); }
+            if (!lan_room && f.relay_seen != status) { f.relay_seen = status; online_log("connection: %s", status.c_str()); }
             ImGui::PushTextWrapPos(0);
             ImGui::PushStyleColor(ImGuiCol_Text, problem ? kBad : kSoftInk);
             ImGui::TextUnformatted((std::string(T("Conexión: ", "Connection: ")) + status).c_str());
@@ -1613,11 +1898,14 @@ void screen_room(Front& f) {
     }
     ImGui::Spacing();
 
-    const bool ready = np->local_ready(np->ctx) != 0;
+    // In a LAN room the launch gate above carries "I'm ready" (and keeps it across changes).
+    const bool ready = lan_room ? f.lan_ready : np->local_ready(np->ctx) != 0;
     const float row = 260 * 2 + 12;
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + center_x(row));
-    if (button(ready ? T("Ya no estoy listo", "Not ready") : T("Estoy listo", "I'm ready"), 260))
-        np->set_ready(np->ctx, ready ? 0 : 1);
+    if (button(ready ? T("Ya no estoy listo", "Not ready") : T("Estoy listo", "I'm ready"), 260)) {
+        if (lan_room) f.lan_ready = !ready;
+        else np->set_ready(np->ctx, ready ? 0 : 1);
+    }
     ImGui::SameLine();
     if (host) {
         const bool can_start = count >= 2 && np->all_ready(np->ctx);
@@ -1757,7 +2045,7 @@ void screen_options(Front& f) {
                                        "Cada uno elige el suyo.",
                                        "Your colour in online matches: every player sees your Kirby like this. "
                                        "Everyone picks their own."));
-            const std::uint32_t current = parse_kirby_color(f.settings.kirby_color);
+            const std::uint32_t current = my_kirby_color(f);
             ImDrawList* dl = ImGui::GetWindowDrawList();
             const ImVec2 preview = ImGui::GetCursorScreenPos();
             draw_puff_colored(dl, ImVec2(preview.x + 8, preview.y + 4), 5, (SDL_GetTicks() / 400) % 2, current);
@@ -1771,6 +2059,7 @@ void screen_options(Front& f) {
                 const ImVec2 at = ImGui::GetCursorScreenPos();
                 if (ImGui::InvisibleButton("##c", ImVec2(116, 34))) {
                     f.settings.kirby_color = choice.rgb == kOriginalColor ? "" : kirby_color_text(choice.rgb);
+                    f.kirby_override.clear();  // the choice replaces KAMO_KIRBY_COLOR in this window
                     changed = true;
                 }
                 const bool hovered = ImGui::IsItemHovered();
@@ -1817,11 +2106,13 @@ bool run_frontend(std::vector<std::string>& args, gbarecomp::RunOptions& options
     f.options = &options;
     f.settings = load_settings(dir);
     // Developer switch: KAMO_KIRBY_COLOR=RRGGBB gives this window its own Kirby colour (several
-    // windows of one PC share kamo.ini). Not saved unless Options changes it.
+    // windows of one PC share kamo.ini). Never saved; a colour picked in Options replaces it.
     if (const char* kc = SDL_getenv("KAMO_KIRBY_COLOR"); kc && kc[0])
-        f.settings.kirby_color = std::strlen(kc) == 6 ? kc : "";
+        f.kirby_override = std::strlen(kc) == 6 ? kc : "original";
     load_keys(dir, f.keys);
-    std::snprintf(f.name, sizeof(f.name), "%s", f.settings.name.c_str());
+    if (!lan_test()) std::snprintf(f.name, sizeof(f.name), "%s", f.settings.name.c_str());
+    f.lan = lan_test() || f.settings.lan;
+    std::snprintf(f.lan_host, sizeof(f.lan_host), "%s", f.settings.lan_host.c_str());
     f.rom = load_rom_path(dir);
     f.screen = check_rom(f.rom).empty() ? Screen::Menu : Screen::Setup;
     // Under RecompLauncher the launcher installs updates; KAMO does not update itself.

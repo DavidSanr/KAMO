@@ -64,6 +64,10 @@ GBARecomp includes these components, each under its own license (texts in their 
 | recomp-presentation-core | MIT, Copyright (c) 2026 Alex Vanderveen / TechnicallyComputers |
 | recomp-mod-core | PolyForm Noncommercial 1.0.0 |
 
+KAMO's `recomp/patches/recomp-net-0002-lan-room.patch` adds recomp-net's LAN room module
+(`include/recomp_net/lan_room.h`, `src/lobby/rnet_lan_room.c`) to the recomp-net version GBARecomp
+pins, unchanged from recomp-net 0.1.12, under recomp-net's MIT license above.
+
 The recompiled build links SDL2 and zlib from the MSYS2 MinGW toolchain (licenses below), and
 the GCC runtime libraries (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`), which
 are covered by the GCC Runtime Library Exception..
