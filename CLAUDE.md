@@ -35,6 +35,9 @@ Static recompilation on GBARecomp, C++20, CMake, MSYS2 MinGW. Start with `README
 
 - Build: `tools/kamo_build.ps1`. Test: `tools/kamo_test.ps1` (ROM path in `local/rom.ini`);
   every test must pass before committing. Package: `tools/kamo_package.ps1` (Inno Setup 6).
+- Linux and macOS: `tools/kamo_build.sh`, `kamo_test.sh`, `kamo_package.sh` (keep them bash
+  3.2-compatible). `tools/kamo_test_inputs/` holds the sub-game scripts `kamo_test.ps1` writes;
+  regenerate them when that script changes.
 - Multiplayer changes: also check a real two-window match when possible.
 - Keep `docs/ROADMAP.md` up to date.
 - Open issues with their investigation are in `.claude/issues/` (read before touching that area).

@@ -17,6 +17,20 @@ development only).
   `pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja mingw-w64-x86_64-SDL2 mingw-w64-x86_64-zlib`
 - Your own dump of Kirby & The Amazing Mirror (USA), SHA-1 `274b102b6d940f46861a92b4e65f89a51815c12c`
 
+## Requirements (Linux)
+
+- Debian/Ubuntu: `sudo apt install build-essential cmake ninja-build git python3 libsdl2-dev zlib1g-dev libgl-dev`
+  (other distributions: the same tools and the SDL2, zlib and OpenGL development packages)
+- To run KAMO: the system's SDL2 (`libsdl2-2.0-0`), and zenity or kdialog for the ROM picker
+  (without one, start once with `./KAMO --use-rom <kirby.gba>`)
+- Your own dump of the game, as above
+
+## Requirements (macOS)
+
+- The Xcode Command Line Tools (`xcode-select --install`), which bring git and Python 3
+- [Homebrew](https://brew.sh): `brew install cmake ninja sdl2`
+- Your own dump of the game, as above
+
 ## Build
 
 From the repository root, with `C:\msys64\mingw64\bin` first on `PATH`:
@@ -39,11 +53,28 @@ cmake --build build-recomp --target KAMO -j 6   # the generated code needs ~2 GB
 `tools/cli.py` looks for the recompiler at
 `external/gbarecomp/build/cli-release/core/Release/gba_recompile.exe`; copy it there after step 1.
 
+## Build on Linux and macOS
+
+From the repository root:
+
+```sh
+git submodule update --init --recursive external/gbarecomp external/recomp-ui
+tools/kamo_build.sh --rom <kirby.gba>   # first time: the recompiler, the recompiled game, then KAMO
+tools/kamo_build.sh                     # later builds (add --rom again after changing game.toml)
+```
+
+`tools/kamo_build.sh` runs the same three steps as above, in the same folders (`tools/cli.py`
+finds the recompiler through `GBARECOMP_CORE`), and stops the build when available RAM runs low,
+like `tools/kamo_build.ps1`: `--jobs` (default 6) and `--min-free-gb` (default 5); with 8 GB of
+RAM use `--jobs 2 --min-free-gb 2`. `--stub` only checks that KAMO compiles and links, without a
+ROM (in `build-stub/`; that build cannot play).
+
 ## Run
 
-Start `KAMO.exe` with no arguments to open KAMO's menu (`recomp/src/kamo_frontend.cpp`): the
-first time it asks for the ROM, then offers Play alone, Play online and Options. Settings are
-kept next to the executable in `kamo.ini`, `rom.cfg` and `keybinds.ini`.
+Start `KAMO.exe` (`./KAMO` on Linux and macOS) with no arguments to open KAMO's menu
+(`recomp/src/kamo_frontend.cpp`): the first time it asks for the ROM, then offers Play alone,
+Play online and Options. Settings are kept next to the executable in `kamo.ini`, `rom.cfg` and
+`keybinds.ini`.
 `--rom <kirby.gba>` (or `--no-menu`) boots straight into the game.
 
 ## Online
@@ -89,7 +120,9 @@ python external/gbarecomp/tests/link/view_network_loopback.py build-recomp/KAMOV
   <rom> none <out>.state <dir> --inputs <script> --frames 1800 --widths 240,240,240,240
 ```
 
-The second command passes only if all four peers finish with identical state.
+The second command passes only if all four peers finish with identical state. On Linux and
+macOS the probe is `build-recomp/KAMOViewProbe` and Python is `python3`; `tools/kamo_test.sh`
+runs the same test suite as `tools/kamo_test.ps1` there.
 
 Code the game reaches but the recompiler missed is run by an interpreter fallback in
 single player and logged to `recomp_master_misses_B8KE.toml.frag` next to the executable.
@@ -103,6 +136,13 @@ portable zip, the installer `KAMO-Setup-<version>.exe` (Inno Setup 6, `recomp/pa
 and `SHA256SUMS.txt`. The version comes from `project()` in `recomp/CMakeLists.txt`. Publish the
 installer with every release: installed copies update themselves from the latest GitHub release
 (`recomp/src/kamo_update.cpp`). Never include a ROM, BIOS, save or anything from `generated/`.
+
+On Linux and macOS, `tools/kamo_package.sh --build-dir build-recomp` writes the `KAMO` folder,
+`KAMO-<version>-<Linux|macOS>-<arch>.tar.gz` and `SHA256SUMS-<OS>-<arch>.txt` to `dist/`.
+Linux packages use the system's SDL2 and need the build machine's glibc or newer, so build them
+on the oldest distribution to support. macOS packages carry the Homebrew SDL libraries next to
+`KAMO`, in a plain folder rather than an `.app` (KAMO keeps its assets and settings next to the
+executable); they are signed ad hoc, not notarized.
 
 ## License
 

@@ -11,6 +11,8 @@
 //   opens the new KAMO and quits. The player's own files (settings, ROM path, saves, sign-in)
 //   are not in the zip and stay as they are.
 // When a release lacks the file a copy needs, the release page opens instead.
+// Only Windows copies update themselves: on macOS and Linux the menu does not start the
+// updater, and new versions come from the release page.
 
 #include <filesystem>
 #include <memory>
@@ -74,5 +76,9 @@ bool version_newer(const std::string& candidate, const std::string& current);
 // Runs this executable again with `argument` and waits for it; returns its exit code, or -1
 // when it could not be started.
 int run_self_and_wait(const char* argument);
+
+// The path of this executable (with symlinks resolved on macOS and Linux), or empty when
+// unknown.
+std::filesystem::path executable_path();
 
 }  // namespace kamo

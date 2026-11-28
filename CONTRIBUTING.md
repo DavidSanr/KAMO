@@ -18,7 +18,8 @@ into the git-ignored `generated/` folder, and builds `KAMO.exe`. Keep your ROM o
 repository, or inside `local/` (git-ignored). No BIOS is needed.
 
 On Windows, `tools/kamo_build.ps1` builds `KAMO` and `KAMOViewProbe` and stops the build if free
-memory runs low (the generated code needs about 2 GB per compile job).
+memory runs low (the generated code needs about 2 GB per compile job). On Linux and macOS,
+`tools/kamo_build.sh` does the same (`--rom <file>` recompiles your ROM first).
 
 ## Tests
 
@@ -28,6 +29,8 @@ Put the path of your ROM in `local/rom.ini` (`path = ...`), then:
 .\tools\kamo_test.ps1            # all tests
 .\tools\kamo_test.ps1 -Only boot,link4
 ```
+
+On Linux and macOS: `tools/kamo_test.sh` (`--only boot,link4`).
 
 | Test | Checks |
 |---|---|
@@ -45,7 +48,8 @@ boots without a BIOS, as players run it.
 Bump the version in `project()` of `recomp/CMakeLists.txt`, build, run the tests, then
 `tools/kamo_package.ps1` (needs Inno Setup 6). Attach the installer, the zip and
 `SHA256SUMS.txt` to the GitHub release: installed copies update from the latest release's
-`KAMO-Setup-<version>.exe`.
+`KAMO-Setup-<version>.exe`. On Linux and macOS, `tools/kamo_package.sh` writes
+`KAMO-<version>-<OS>-<arch>.tar.gz` and `SHA256SUMS-<OS>-<arch>.txt`.
 
 ## Changes to GBARecomp and recomp-ui
 

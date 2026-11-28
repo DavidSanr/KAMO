@@ -115,6 +115,12 @@ endif()
 # asset tables it defines are visible to this target.
 set(RECOMP_UI_ROOT "${KAMO_RECOMP_UI_DIR}")
 include("${KAMO_RECOMP_UI_DIR}/recomp_ui.cmake")
+if(NOT WIN32)
+    # Off Windows recomp-ui links FreeType (and HarfBuzz) when it finds them, for colour emoji
+    # in its launcher's chat. KAMO never shows that launcher, so its macOS and Linux builds do
+    # without them.
+    set(CMAKE_DISABLE_FIND_PACKAGE_Freetype TRUE)
+endif()
 recomp_target_launcher_ui(KAMO CONSOLE gba)
 # The runtime's in-game menu also lives in recomp-ui, so the probe needs it too.
 recomp_target_launcher_ui(KAMOViewProbe CONSOLE gba)

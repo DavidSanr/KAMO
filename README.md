@@ -43,7 +43,7 @@ reproduced by the GBARecomp runtime.
 | Continue an online match | ✅ |
 | Installer and automatic updates | ✅ |
 | Coverage of every level, boss and sub-game in multiplayer | 🔨 In progress |
-| macOS and Linux builds | 📋 Planned |
+| macOS and Linux builds | 🧪 Testing: build from source, untested |
 
 See the [roadmap](docs/ROADMAP.md) for details.
 
@@ -53,7 +53,8 @@ See the [roadmap](docs/ROADMAP.md) for details.
    [latest release](https://github.com/OmegaElMegadivo/KAMO/releases/latest) and run it. It asks for your
    ROM once: only the USA release, SHA-1 `274b102b6d940f46861a92b4e65f89a51815c12c`, is accepted,
    and KAMO only remembers where the file is. (A portable zip is there too; it asks for the ROM
-   the first time it starts.)
+   the first time it starts.) There are no macOS or Linux downloads yet: build KAMO from source
+   ([Building](#building)) and start `./KAMO`.
 2. KAMO opens on its menu: **Play alone**, **Play online** or **Options**.
 3. In the game, **Esc** (or Start + Select on a gamepad) opens the game menu; **Back to main
    menu** there, or closing the window, returns to KAMO's menu. **Options > Shortcuts** lists
@@ -64,7 +65,9 @@ download's size and SHA-256 against the release: an installed copy runs the new 
 portable copy (the zip) swaps its own files for the new ones and opens again. Your settings, ROM
 path, saves and sign-in stay as they are. It also works from
 [RecompLauncher](https://github.com/elripalda/RecompLauncher): the release zip carries a
-`recomplauncher.json`, and the launcher hands KAMO the ROM and installs the updates.
+`recomplauncher.json`, and the launcher hands KAMO the ROM and installs the updates. On macOS and
+Linux KAMO does not check for updates: download new versions from the
+[releases](https://github.com/OmegaElMegadivo/KAMO/releases) page, or build them from source.
 
 ### Online
 
@@ -88,8 +91,8 @@ lower responds sooner, higher stutters less. Press **F** while playing online to
 connection (lag, delay, margin, rollback).
 
 **When something fails**, KAMO says what happened and what to do, with an error code, and keeps a
-log of the room and the match in `netplay\online.log` next to `KAMO.exe` (send it with a bug
-report).
+log of the room and the match in `netplay\online.log` next to `KAMO.exe` (`netplay/online.log`
+on macOS and Linux; send it with a bug report).
 
 Everyone needs the same KAMO version and the same ROM. Online progress is kept in the shared match,
 not in each player's single-player save, and a match saved with one KAMO version can only be
@@ -99,8 +102,8 @@ How online play works is described in [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)
 
 ## Building
 
-See [`recomp/README.md`](recomp/README.md). The build recompiles your own ROM locally; nothing
-generated from it is committed.
+See [`recomp/README.md`](recomp/README.md) (Windows, Linux and macOS). The build recompiles your
+own ROM locally; nothing generated from it is committed.
 
 ## Project layout
 
@@ -109,7 +112,7 @@ generated from it is committed.
 | `recomp/` | The game host and KAMO's menu, the game configuration (`game.toml`), KAMO's patches to GBARecomp and recomp-ui, installer and package files |
 | `external/gbarecomp` | GBARecomp: recompiler and runtime (submodule) |
 | `external/recomp-ui` | recomp-ui: online lobby backend, in-game menu, Dear ImGui (submodule) |
-| `tools/` | Build script with a RAM watchdog, the test suite and the packaging script |
+| `tools/` | Build script with a RAM watchdog, the test suite and the packaging script (`.ps1` for Windows, `.sh` for Linux and macOS) |
 | `docs/` | Multiplayer design and roadmap |
 
 ## Contributing

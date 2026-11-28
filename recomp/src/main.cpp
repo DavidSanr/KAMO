@@ -60,6 +60,12 @@ int main(int argc, char** argv) {
     options.builtin_game_name = "KAMO";
     options.builtin_rom_sha1 = kamo::kRomSha1;
     options.launcher_region = "USA";
+#if !defined(_WIN32)
+    // Settings and assets live next to the executable. Started through PATH or a symlink,
+    // argv[0] does not lead there, so the folder comes from the executable itself.
+    static const std::string self_dir = kamo::executable_path().parent_path().string();
+    if (!self_dir.empty()) options.config_dir = self_dir.c_str();
+#endif
     const auto dir = gbarecomp::player_config_directory(options, argv[0]);
 
     auto netplay = kamo::make_netplay_launch();

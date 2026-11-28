@@ -8,6 +8,12 @@ SHA-1 274b102b6d940f46861a92b4e65f89a51815c12c). It is not included. No BIOS is 
 Play
 - With the installer: it asks for your ROM once, then opens KAMO.
 - With the zip: run KAMO.exe and choose your ROM the first time.
+- On macOS and Linux: unpack the .tar.gz, run ./KAMO in the KAMO folder and choose your ROM the
+  first time. Keep the folder where you can write: settings and online saves are kept in it.
+  macOS: KAMO is not notarized; if macOS will not open it, run
+  xattr -dr com.apple.quarantine KAMO   (in Terminal, on the KAMO folder).
+  Linux: KAMO uses your system's SDL2 (libsdl2-2.0-0 on Debian/Ubuntu) and OpenGL 3. The ROM
+  picker needs zenity or kdialog; without them, start once with ./KAMO --use-rom <your ROM>.
 - Play alone, or Play online: sign in with Discord the first time, then create a room
   (public, or private with a password) or join one from the list. Everyone presses "I'm ready" and the host starts the match.
 - Close the game window to save an online match. To go on later, everyone ticks
@@ -16,6 +22,8 @@ Play
 
 Updates
 - KAMO checks for a new version when it opens and offers to update itself (installed copies).
+  On macOS and Linux it does not check: download new versions from
+  https://github.com/OmegaElMegadivo/KAMO/releases
   Everyone in an online room needs the same version.
 
 KAMO is an unofficial fan project, not affiliated with Nintendo or HAL Laboratory.

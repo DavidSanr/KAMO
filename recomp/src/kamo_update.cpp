@@ -16,6 +16,16 @@
 #include <shellapi.h>
 #include <winhttp.h>
 #include <bcrypt.h>
+#else
+#include <cerrno>
+#include <cstring>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+extern char** environ;  // handed to the menu child (posix_spawn)
 #endif
 
 #ifndef KAMO_VERSION
@@ -525,8 +535,40 @@ int run_self_and_wait(const char* argument) {
     CloseHandle(pi.hProcess);
     return int(code);
 #else
-    (void)argument;
-    return -1;
+    // As on Windows: the executable itself (argv[0] may be a name found through PATH), started
+    // with this process's environment and working folder, and waited for.
+    const std::string exe = executable_path().string();
+    if (exe.empty()) return -1;
+    char* const child_argv[] = {const_cast<char*>(exe.c_str()), const_cast<char*>(argument), nullptr};
+    pid_t pid = 0;
+    if (posix_spawn(&pid, exe.c_str(), nullptr, nullptr, child_argv, environ) != 0) return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+std::filesystem::path executable_path() {
+#if defined(_WIN32)
+    wchar_t exe[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return {};
+    return std::filesystem::path(exe);
+#elif defined(__APPLE__)
+    std::uint32_t size = 1024;
+    std::string exe(size, '\0');
+    if (_NSGetExecutablePath(exe.data(), &size) != 0) {  // too small: size is now what it needs
+        exe.assign(size, '\0');
+        if (_NSGetExecutablePath(exe.data(), &size) != 0) return {};
+    }
+    exe.resize(std::strlen(exe.c_str()));
+    std::error_code ec;
+    const auto real = std::filesystem::canonical(exe, ec);  // the path may be a symlink
+    return ec ? std::filesystem::path(exe) : real;
+#else
+    std::error_code ec;  // Linux: the kernel's link to the running file
+    return std::filesystem::read_symlink("/proc/self/exe", ec);
 #endif
 }
 
